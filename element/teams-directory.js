@@ -1,0 +1,2608 @@
+(function () {
+  if (customElements.get("teams-directory")) return;
+
+  const CLIENT_ID = "";
+  const TENANT_ID = "";
+  const REDIRECT_URI = "https://infinity.example.com/app/agent/redirect.html";
+  const AUTHORITY = "https://login.microsoftonline.com/" + TENANT_ID;
+  const SCOPES = ["User.Read", "User.ReadBasic.All", "Directory.Read.All", "openid", "profile", "offline_access"];
+  const GRAPH = "https://graph.microsoft.com/v1.0";
+  const MAX = 100;
+  const FAV_KEY = "infinity.teams-directory.favorites.v2";
+  const BOOK_PREFIX = "infinity.teams-directory.groups.v1.";
+  const PENDING_KEY = "infinity.teams-directory.pending-config.v1";
+  const STORE_KEY = "infinity.teams-directory.store.v1";
+  const TOKEN_KEY = "infinity.teams-directory.graph.v1";
+  const PRESENCE_KEY = "infinity.teams-directory.presence.v1";
+  const PRESENCE_SCOPES = ["User.Read", "Presence.Read", "Presence.Read.All", "offline_access"];
+
+  const DEMO = [
+    card("avery-lang", "Avery Lang", "avery.lang@northline.example", "Director of Customer Care", "Care", "Portland", ["+15035550110"], "Available"),
+    card("jordan-hale", "Jordan Hale", "jordan.hale@northline.example", "Voice Specialist", "Care", "Portland", ["+15035550118"], "Busy"),
+    card("priya-shah", "Priya Shah", "priya.shah@northline.example", "Workforce Lead", "Care", "Austin", ["+15125550121"], "Away"),
+    card("mina-cho", "Mina Cho", "mina.cho@northline.example", "Account Executive", "Sales", "Seattle", ["+12065550140"], "Available")
+  ];
+
+  function card(id, displayName, mail, title, department, office, phones, availability) {
+    return { id: id, displayName: displayName, mail: mail, userPrincipalName: mail, title: title, department: department, office: office, phones: phones || [], availability: availability || "" };
+  }
+
+  const CSS = `
+    :host { display: block; height: 100%; min-height: 280px; color-scheme: dark; }
+    * { box-sizing: border-box; }
+    button, input { font: inherit; color: inherit; }
+    button { cursor: pointer; }
+    .app { height: 100%; display: flex; flex-direction: column; background: #10141c; color: #e7ecf5; font-family: "Segoe UI", "Avenir Next", "Trebuchet MS", sans-serif; }
+    .top { padding: 14px 16px 10px; border-bottom: 1px solid #313b52; background: #171d28; }
+    .title-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+    h1 { margin: 0; font-size: 18px; letter-spacing: -0.02em; }
+    .sub { margin: 4px 0 0; color: #93a0b8; font-size: 13px; line-height: 1.45; }
+    .row { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
+    input[type="search"] { flex: 1; min-width: 180px; background: #232b3d; border: 1px solid #313b52; border-radius: 10px; padding: 10px 12px; outline: none; }
+    button { min-height: 44px; padding: 0 14px; border-radius: 10px; border: 1px solid #313b52; background: #232b3d; }
+    button.primary { background: #e23d32; border-color: #e23d32; color: #fff7f6; font-weight: 650; }
+    input[type="text"], input[type="tel"], input[type="search"], textarea, .top input:not([type="radio"]) { width: 100%; background: #232b3d; border: 1px solid #313b52; border-radius: 8px; padding: 8px 10px; }
+    textarea { min-height: 72px; resize: vertical; }
+    .facts { display: grid; gap: 4px; margin-top: 8px; }
+    .facts button { min-height: 28px; padding: 0; border: 0; background: transparent; color: #8eb6ff; text-align: left; }
+    button:focus-visible, input:focus-visible { outline: 2px solid #e23d32; outline-offset: 2px; }
+    .gate { margin-top: 10px; padding: 10px 12px; background: #1c2433; border: 1px solid #313b52; border-radius: 12px; display: grid; gap: 8px; }
+    .gate[hidden] { display: none; }
+    .gate h3 { margin: 0; font-size: 14px; }
+    .gate [data-fav-groups] { display: flex; flex-wrap: wrap; gap: 6px; }
+    .status { margin: 8px 0 0; color: #f3df9a; font-size: 13px; line-height: 1.45; }
+    .status[data-state="ok"] { color: #b7ebc9; }
+    .scroll { flex: 1; overflow: auto; padding: 12px 16px 20px; }
+    .section { margin: 0 0 8px; color: #93a0b8; font-size: 12px; letter-spacing: 0.04em; text-transform: uppercase; }
+    .card { padding: 8px 10px; margin-bottom: 6px; background: #171d28; border: 1px solid #313b52; border-radius: 10px; }
+    .card.compact { cursor: pointer; }
+    .card.compact:hover { border-color: #5a5a5a; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 12px; margin-bottom: 8px; }
+    .grid .card.compact { margin: 0; min-width: 0; min-height: 84px; padding: 12px 12px 12px 16px; background: #2a2a2a; border-color: #3c3c3c; border-radius: 8px; }
+    .card-top { display: grid; grid-template-columns: 48px minmax(0, 1fr) 36px; gap: 12px; align-items: center; }
+    .card-top > div { min-width: 0; }
+    .tile { position: relative; width: 44px; height: 44px; border-radius: 8px; display: grid; place-items: center; font-weight: 750; font-size: 14px; line-height: 1; color: #142018; }
+    .name, .presence, .meta, .note-line { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 1.35; }
+    .name { font-weight: 650; font-size: 14px; }
+    .presence { margin-top: 2px; color: #c5cedb; font-size: 12px; font-weight: 500; }
+    .meta, .note-line { margin-top: 1px; color: #93a0b8; font-size: 12px; }
+    .pip { position: absolute; top: -4px; left: -4px; width: 12px; height: 12px; border-radius: 3px; border: 2px solid #2a2a2a; background: #6b778c; }
+    .pip[data-availability="Available"], .pip[data-availability="AvailableIdle"] { background: #1f9d55; }
+    .pip[data-availability="Busy"], .pip[data-availability="DoNotDisturb"], .pip[data-availability="BusyIdle"], .pip[data-availability="InACall"], .pip[data-availability="InAMeeting"] { background: #e23d32; }
+    .pip[data-availability="Away"], .pip[data-availability="BeRightBack"] { background: #d4a017; }
+    .pip[data-availability="Offline"], .pip[data-availability="OffWork"] { background: #e23d32; }
+    .status-line { color: #d5dbe6; font-size: 12px; }
+    .count { margin: 0 0 8px; color: #93a0b8; font-size: 12px; }
+    label.status-filter { display: grid; gap: 4px; color: #93a0b8; font-size: 12px; min-width: 150px; }
+    .card-top > div { min-width: 0; }
+    .avatar { width: 32px; height: 32px; border-radius: 8px; display: grid; place-items: center; background: #2a3348; color: #f3df9a; font-weight: 700; font-size: 12px; }
+    .meta, .note-line { color: #93a0b8; }
+    .note-line { color: #c5d0e0; }
+    .dot[data-availability="Available"] { background: #1f9d55; }
+    .dot[data-availability="Busy"], .dot[data-availability="DoNotDisturb"], .dot[data-availability="BusyIdle"] { background: #e23d32; }
+    .dot[data-availability="Away"], .dot[data-availability="BeRightBack"] { background: #d4a017; }
+    .presence { color: #93a0b8; font-size: 12px; font-weight: 500; }
+    .numbers { display: grid; gap: 6px; margin-top: 8px; }
+    .number { display: grid; grid-template-columns: auto auto minmax(0, 1fr) auto auto; gap: 6px; align-items: center; }
+    .corrected { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 6px; align-items: center; margin-top: 6px; }
+    .num-label { color: #93a0b8; font-size: 12px; min-width: 52px; }
+    .number input[type="tel"] { min-height: 36px; padding: 6px 8px; }
+    .number button, .card .star, .card .actions button, .back { min-height: 28px; padding: 0 8px; font-size: 12px; }
+    .star { min-width: 32px; }
+    .star[aria-pressed="true"] { color: #f3df9a; border-color: #d4a017; }
+    .actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+    .actions button { min-height: 36px; padding: 0 10px; font-size: 13px; }
+    .context { display: grid; grid-template-columns: 1fr 1fr auto; gap: 8px; margin-top: 10px; align-items: end; }
+    .context label { display: grid; gap: 4px; color: #93a0b8; font-size: 12px; }
+    select { width: 100%; min-height: 40px; background: #232b3d; color: #e7ecf5; border: 1px solid #313b52; border-radius: 10px; padding: 6px 8px; color-scheme: dark; }
+    .toast { margin: 0 16px 12px; background: #232b3d; border: 1px solid #313b52; border-radius: 10px; padding: 8px 12px; color: #e7ecf5; }
+    .toast[hidden] { display: none; }
+    .filters { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+    .group-buttons { display: contents; }
+    .group-buttons button[aria-pressed="true"] { background: #e23d32; border-color: #e23d32; color: #fff7f6; }
+    .editor[hidden] { display: none; }
+    .note { color: #c5d0e0; font-size: 13px; margin: 0; white-space: pre-wrap; }
+    .org { display: flex; justify-content: space-between; gap: 10px; align-items: center; }
+    @media (max-width: 640px) { .context { grid-template-columns: 1fr; } }
+  `;
+
+  class TeamsDirectory extends HTMLElement {
+    static get observedAttributes() {
+      return ["storeurl", "store-url", "apiendpoint", "api-endpoint", "directorystore", "directory-store"];
+    }
+
+    constructor() {
+      super();
+      this.attachShadow({ mode: "open" });
+      this.preview = false;
+      this.token = "";
+      this.upn = "";
+      this.favorites = [];
+      this.book = emptyBook();
+      this.shared = {};
+      this.privateNotes = {};
+      this.storeUrl = "";
+      this.sharedDirty = false;
+      this.activeGroupId = "";
+      this.scope = "people";
+      this.orgHits = [];
+      this.opened = null;
+      this.results = [];
+      this.query = "";
+      this.busy = false;
+      this.oauth = null;
+      this.queues = [];
+      this.interactions = [];
+      this.queueId = "";
+      this.interactionId = "";
+      this.queuePinned = false;
+      this.interactionPinned = false;
+      this.presence = {};
+      this.presenceBlocked = false;
+      this.presenceToken = "";
+      this.presenceClientId = CLIENT_ID;
+      this.presenceDismissed = false;
+      this.focusId = "";
+      this.dirty = false;
+      this.draft = null;
+      this.homeLoaded = false;
+      this.statusFilter = "";
+      this.onLeave = (event) => {
+        if (!this.dirty && !this.unsavedGroup() && !this.sharedDirty) return;
+        event.preventDefault();
+        event.returnValue = "";
+      };
+    }
+
+    attributeChangedCallback() {
+      const next = this.infinityStoreUrl();
+      if (!next || next === this.storeUrl) return;
+      this.storeUrl = next;
+      if (this.token && this.ui) this.pullStore();
+    }
+
+    infinityStoreUrl() {
+      const names = TeamsDirectory.observedAttributes;
+      for (let i = 0; i < names.length; i += 1) {
+        const value = String(this.getAttribute(names[i]) || "").trim().replace(/\/$/, "");
+        if (value) return value;
+      }
+      return "";
+    }
+
+    connectedCallback() {
+      this.preview = this.getAttribute("mode") === "preview";
+      const fromInfinity = this.infinityStoreUrl();
+      if (fromInfinity) this.storeUrl = fromInfinity;
+      else {
+        try { this.storeUrl = localStorage.getItem(STORE_KEY) || ""; } catch { /* ignore */ }
+        if (this.preview && !this.storeUrl) this.storeUrl = location.origin;
+      }
+      const saved = readToken();
+      if (saved && saved.token) {
+        this.token = saved.token;
+        this.upn = saved.upn || "";
+      }
+      this.directoryReady = this.restoreDirectory();
+      this.book = readBook(this.upn);
+      if (this.preview && !this.book.groups.length) {
+        const sample = makeGroup("Care", "manual", "", DEMO);
+        sample.id = "sample";
+        this.book.groups = [sample];
+        this.book.defaultGroupId = "sample";
+      }
+      this.activeGroupId = this.book.defaultGroupId || (this.book.groups[0] && this.book.groups[0].id) || "";
+      this.presenceReady = this.restorePresence();
+      this.renderShell();
+      this.paintAuth();
+      this.directoryReady.then(() => {
+        if (!this.token) return;
+        this.book = readBook(this.upn);
+        this.activeGroupId = this.book.defaultGroupId || this.activeGroupId || (this.book.groups[0] && this.book.groups[0].id) || "";
+        this.paintAuth();
+        this.fillGroups();
+        this.setStatus("Signed in" + (this.upn ? " as " + this.upn : "") + ".", true);
+        if (!this.query.trim()) this.renderLists();
+        if (this.token) this.pullStore().then(() => { if (!this.preview) return this.ensureHomeGroup(); });
+      }).catch(() => {});
+      this.presenceReady.then(() => {
+        if (this.presenceClientId && this.presenceClientId !== CLIENT_ID && this.ui.presenceClient) this.ui.presenceClient.value = this.presenceClientId;
+      }).catch(() => {});
+      if (this.token) this.setStatus("Signed in" + (this.upn ? " as " + this.upn : "") + ".", true);
+      else this.setStatus("Not signed in. Click Sign in.", false);
+      window.addEventListener("beforeunload", this.onLeave);
+      this.renderLists();
+      if (this.preview) {
+        this.queues = [{ id: "care", name: "Care", loggedIn: true }, { id: "sales", name: "Sales", loggedIn: false }];
+        this.interactions = [{ id: "int-1", label: "phone · Active caller", queueId: "care", commType: "phone" }];
+        this.queueId = "care";
+        this.interactionId = "int-1";
+        this.fillContext();
+      } else {
+        this.loadContext();
+        this.contextTimer = setInterval(() => this.loadContext(), 20000);
+        this.presencePoll = setInterval(() => this.refreshPresence(), 15000);
+      }
+    }
+
+    disconnectedCallback() {
+      if (this.oauth) this.oauth.cancel();
+      clearInterval(this.contextTimer);
+      clearInterval(this.presencePoll);
+      clearTimeout(this.presenceTimer);
+      if (this.cardObserver) this.cardObserver.disconnect();
+      window.removeEventListener("beforeunload", this.onLeave);
+    }
+
+    renderShell() {
+      const style = document.createElement("style");
+      style.textContent = CSS;
+      const app = document.createElement("div");
+      app.className = "app";
+      app.innerHTML = `
+        <div class="top">
+          <div class="title-row">
+            <div>
+              <h1>Teams Directory</h1>
+              <p class="sub">Search fills people, departments, and groups as you type. Contact cards load only for what is on screen.</p>
+            </div>
+          </div>
+          <div class="row">
+            <button class="primary" type="button" data-signin>Sign in</button>
+            <button type="button" data-signout hidden>Sign out</button>
+            <input type="search" data-search placeholder="Search name, email, phone, or department" aria-label="Search the directory" />
+            <label class="status-filter">Filter by Status
+              <select data-status-filter aria-label="Filter by status">
+                <option value="">All</option>
+                <option value="available">Available</option>
+                <option value="busy">Busy</option>
+                <option value="away">Away</option>
+                <option value="offline">Offline</option>
+                <option value="unknown">Unknown</option>
+              </select>
+            </label>
+          </div>
+          <div class="context">
+            <label>Saved group
+              <select data-groups aria-label="Saved group"></select>
+            </label>
+            <label>Group name
+              <input data-group-name aria-label="Group name" />
+            </label>
+            <button type="button" data-save-group hidden>Save changes</button>
+          </div>
+          <div class="row">
+            <div class="group-buttons" data-group-buttons></div>
+            <button type="button" data-new>New group</button>
+            <button type="button" data-landing>Landing page</button>
+            <button type="button" data-delete>Delete group</button>
+            <button type="button" data-export>Download config</button>
+            <button type="button" data-import>Restore config</button>
+            <input type="file" data-import-file accept="application/json,.json" hidden />
+          </div>
+          <div class="gate" data-export-panel hidden>
+            <h3>Save the config file</h3>
+            <p data-export-help>The automatic download did not leave a file you can open. Choose a folder, or copy the config and paste it into a text file named teams-directory-config.json.</p>
+            <div class="row">
+              <button class="primary" type="button" data-export-choose>Choose folder</button>
+              <button type="button" data-export-copy>Copy config</button>
+              <button type="button" data-export-close>Close</button>
+            </div>
+          </div>
+            <label>Queue
+              <select data-queue aria-label="Queue"></select>
+            </label>
+            <label>Interaction
+              <select data-interaction aria-label="Interaction"></select>
+            </label>
+          </div>
+          <p class="status" data-status></p>
+          <div class="gate" data-fav hidden>
+            <h3 data-fav-title>Add to a group</h3>
+            <div class="row" data-fav-groups></div>
+            <div class="row">
+              <button type="button" data-fav-new>New group</button>
+              <button type="button" data-fav-cancel>Cancel</button>
+            </div>
+          </div>
+          <div class="gate" data-presence hidden>
+            <h3>Presence account</h3>
+            <p data-presence-copy></p>
+            <div class="row">
+              <button class="primary" type="button" data-presence-signin>Sign in for presence</button>
+              <button type="button" data-presence-dismiss>Not now</button>
+            </div>
+            <label class="meta" data-presence-client-wrap hidden>Presence app client ID
+              <input data-presence-client aria-label="Presence app client ID" placeholder="Only if the directory app is rejected" />
+            </label>
+          </div>
+        </div>
+        <div class="scroll" data-list></div>
+        <p class="toast" data-toast hidden></p>
+      `;
+      this.shadowRoot.replaceChildren(style, app);
+      this.ui = {
+        signIn: app.querySelector("[data-signin]"),
+        signOut: app.querySelector("[data-signout]"),
+        search: app.querySelector("[data-search]"),
+        statusFilter: app.querySelector("[data-status-filter]"),
+        status: app.querySelector("[data-status]"),
+        list: app.querySelector("[data-list]"),
+        queue: app.querySelector("[data-queue]"),
+        interaction: app.querySelector("[data-interaction]"),
+        toast: app.querySelector("[data-toast]"),
+        groups: app.querySelector("[data-groups]"),
+        groupButtons: app.querySelector("[data-group-buttons]"),
+        groupName: app.querySelector("[data-group-name]"),
+        groupNote: app.querySelector("[data-group-note]"),
+        saveGroup: app.querySelector("[data-save-group]"),
+        presence: app.querySelector("[data-presence]"),
+        presenceCopy: app.querySelector("[data-presence-copy]"),
+        presenceClient: app.querySelector("[data-presence-client]"),
+        presenceClientWrap: app.querySelector("[data-presence-client-wrap]"),
+        fav: app.querySelector("[data-fav]"),
+        favTitle: app.querySelector("[data-fav-title]"),
+        favGroups: app.querySelector("[data-fav-groups]"),
+        exportPanel: app.querySelector("[data-export-panel]"),
+      };
+      this.ui.groups.addEventListener("change", () => this.selectGroup(this.ui.groups.value));
+      this.ui.groupName.addEventListener("input", () => this.paintGroupSave());
+      this.ui.groupNote.addEventListener("input", () => this.paintGroupSave());
+      this.ui.saveGroup.addEventListener("click", () => this.saveGroup());
+      app.querySelector("[data-new]").addEventListener("click", () => this.createGroup());
+      app.querySelector("[data-landing]").addEventListener("click", () => this.makeLanding());
+      app.querySelector("[data-delete]").addEventListener("click", () => this.deleteGroup());
+      app.querySelector("[data-export]").addEventListener("click", () => this.downloadConfig());
+      app.querySelector("[data-export-choose]").addEventListener("click", () => this.chooseConfigFolder());
+      app.querySelector("[data-export-copy]").addEventListener("click", () => this.copyConfig());
+      app.querySelector("[data-export-close]").addEventListener("click", () => { this.ui.exportPanel.hidden = true; });
+      app.querySelector("[data-import]").addEventListener("click", () => app.querySelector("[data-import-file]").click());
+      app.querySelector("[data-import-file]").addEventListener("change", (event) => {
+        const file = event.target.files && event.target.files[0];
+        event.target.value = "";
+        if (file) this.restoreConfig(file);
+      });
+      app.querySelector("[data-presence-signin]").addEventListener("click", () => this.signInPresence());
+      app.querySelector("[data-presence-dismiss]").addEventListener("click", () => {
+        this.presenceDismissed = true;
+        this.ui.presence.hidden = true;
+      });
+      app.querySelector("[data-fav-cancel]").addEventListener("click", () => {
+        this.pendingFavorite = null;
+        this.ui.fav.hidden = true;
+      });
+      app.querySelector("[data-fav-new]").addEventListener("click", () => {
+        const person = this.pendingFavorite;
+        const group = makeGroup("New group", "manual", "", person ? [slim(person)] : []);
+        this.book.groups.push(group);
+        this.activeGroupId = group.id;
+        this.pendingFavorite = null;
+        this.ui.fav.hidden = true;
+        this.saveBook();
+        this.fillGroups();
+        this.renderLists();
+        if (this.ui.groupName) this.ui.groupName.focus();
+      });
+      this.ui.statusFilter.addEventListener("change", (event) => {
+        if (this.focusId && this.dirty && !this.leaveFocus()) {
+          event.target.value = this.statusFilter;
+          return;
+        }
+        this.focusId = "";
+        this.dirty = false;
+        this.draft = null;
+        this.statusFilter = event.target.value;
+        this.renderLists();
+      });
+      this.ui.signIn.addEventListener("click", () => this.signIn());
+      this.ui.signOut.addEventListener("click", () => this.signOut());
+      this.ui.search.addEventListener("input", () => {
+        if (this.focusId && !this.leaveFocus()) {
+          this.ui.search.value = this.query;
+          return;
+        }
+        this.focusId = "";
+        this.query = this.ui.search.value;
+        this.opened = null;
+        clearTimeout(this.searchTimer);
+        this.searchTimer = setTimeout(() => this.runSearch(), 220);
+      });
+      this.ui.queue.addEventListener("change", () => {
+        this.queueId = this.ui.queue.value;
+        this.queuePinned = true;
+      });
+      this.ui.interaction.addEventListener("change", () => {
+        this.interactionId = this.ui.interaction.value;
+        this.interactionPinned = true;
+        const chosen = this.interactions.find((item) => item.id === this.interactionId);
+        if (chosen && chosen.queueId && !this.queuePinned) {
+          this.queueId = chosen.queueId;
+          this.ui.queue.value = chosen.queueId;
+        }
+      });
+      this.fillContext();
+      this.fillGroups();
+    }
+
+    async signIn() {
+      if (this.busy) return;
+      if (!window.crypto || !crypto.subtle) {
+        this.setStatus("This frame cannot run the Microsoft sign-in.", false);
+        return;
+      }
+      this.busy = true;
+      this.ui.signIn.disabled = true;
+      this.setStatus("Opening Microsoft sign-in…", false);
+      try {
+        if (this.oauth) this.oauth.cancel();
+        const verifier = randomVerifier(64);
+        const challenge = await codeChallenge(verifier);
+        const state = randomVerifier(16);
+        const auth = new URL(AUTHORITY + "/oauth2/v2.0/authorize");
+        auth.searchParams.set("client_id", CLIENT_ID);
+        auth.searchParams.set("response_type", "code");
+        auth.searchParams.set("response_mode", "query");
+        auth.searchParams.set("redirect_uri", REDIRECT_URI);
+        auth.searchParams.set("scope", SCOPES.join(" "));
+        auth.searchParams.set("code_challenge", challenge);
+        auth.searchParams.set("code_challenge_method", "S256");
+        auth.searchParams.set("state", state);
+        auth.searchParams.set("prompt", "select_account");
+        const popup = window.open(auth.toString(), "teams_directory_oauth", "width=520,height=680");
+        if (!popup) {
+          this.setStatus("The browser blocked the sign-in window. Allow popups for Infinity, then click Sign in again.", false);
+          return;
+        }
+        const token = await this.waitForHelper(popup, verifier, CLIENT_ID);
+        const payload = decodeJwt(token.access_token);
+        this.token = token.access_token;
+        this.upn = (payload && (payload.preferred_username || payload.upn)) || "";
+        const exp = (payload && payload.exp) || (token.expires_in ? Math.floor(Date.now() / 1000) + Number(token.expires_in) : 0);
+        writeToken(this.token, this.upn, exp, token.refresh_token || "");
+        this.paintAuth();
+        this.setStatus("Signed in" + (this.upn ? " as " + this.upn : "") + ".", true);
+        this.book = readBook(this.upn);
+        this.activeGroupId = this.book.defaultGroupId || this.activeGroupId || (this.book.groups[0] && this.book.groups[0].id) || "";
+        this.homeLoaded = false;
+        this.fillGroups();
+        if (this.query.trim().length >= 2) await this.runSearch();
+        else {
+          this.renderLists();
+          await this.pullStore();
+          await this.ensureHomeGroup();
+        }
+      } catch (error) {
+        if (!(error && error.cancelled)) this.setStatus(error && error.message ? error.message : "Sign-in did not finish.", false);
+      } finally {
+        this.busy = false;
+        this.ui.signIn.disabled = false;
+      }
+    }
+
+    waitForHelper(popup, verifier, clientId) {
+      const config = {
+        tokenEndpoint: AUTHORITY + "/oauth2/v2.0/token",
+        clientId: clientId || CLIENT_ID,
+        redirectUri: REDIRECT_URI,
+        authMethod: "none",
+      };
+      return new Promise((resolve, reject) => {
+        let settled = false;
+        const finish = (error, value) => {
+          if (settled) return;
+          settled = true;
+          window.removeEventListener("message", onMessage);
+          clearTimeout(timer);
+          this.oauth = null;
+          if (error) reject(error);
+          else resolve(value);
+        };
+        const onMessage = (event) => {
+          const data = event.data;
+          if (!data || typeof data !== "object") return;
+          if (data.type === "oauth-config-request" && event.source) {
+            this.setStatus("Microsoft accepted the account. Finishing sign-in…", false);
+            event.source.postMessage({ type: "oauth-config-response", config: config, codeVerifier: verifier }, "*");
+            return;
+          }
+          if (data.type !== "oauth-callback") return;
+          const params = data.params || data;
+          if (params.error) {
+            finish(new Error(params.error_description || params.error));
+            return;
+          }
+          if (!params.access_token) {
+            finish(new Error("The OAuth helper did not return a token."));
+            return;
+          }
+          try { popup.close(); } catch { /* ignore */ }
+          finish(null, params);
+        };
+        window.addEventListener("message", onMessage);
+        const timer = setTimeout(() => finish(new Error("Sign-in timed out. Close the Microsoft window and click Sign in again.")), 180000);
+        this.oauth = { cancel: () => finish(Object.assign(new Error("cancelled"), { cancelled: true })) };
+      });
+    }
+
+    signOut() {
+      if (this.oauth) this.oauth.cancel();
+      this.token = "";
+      this.upn = "";
+      this.results = [];
+      this.orgHits = [];
+      this.opened = null;
+      this.homeLoaded = false;
+      writeToken("", "", 0);
+      this.paintAuth();
+      this.renderLists();
+      this.setStatus("Signed out.", false);
+    }
+
+    paintAuth() {
+      const signedIn = !!this.token;
+      this.ui.signIn.hidden = signedIn;
+      this.ui.signOut.hidden = !signedIn;
+    }
+
+    async runSearch() {
+      const query = this.query.trim();
+      if (query.length < 2) {
+        this.results = [];
+        this.orgHits = [];
+        this.renderLists();
+        return;
+      }
+      if (!this.token) {
+        this.setStatus("Click Sign in before searching the directory.", false);
+        this.renderLists();
+        return;
+      }
+      const stamp = query;
+      this.setStatus("Searching the directory…", false);
+      try {
+        const found = await searchAll(this.token, query);
+        if (this.query.trim() !== stamp) return;
+        this.results = found.people;
+        this.orgHits = found.orgHits;
+        const parts = [];
+        if (found.orgHits.length) parts.push(found.orgHits.length + " departments or groups");
+        if (found.people.length) parts.push(found.people.length + " people");
+        this.setStatus(parts.length ? parts.join(", ") + "." : "No matches.", true);
+      } catch (error) {
+        if (this.query.trim() !== stamp) return;
+        this.results = [];
+        this.orgHits = [];
+        this.setStatus(error && error.message ? error.message : "Directory search failed.", false);
+      }
+      this.renderLists();
+    }
+
+    renderLists() {
+      const list = this.ui.list;
+      if (this.cardObserver) this.cardObserver.disconnect();
+      list.replaceChildren();
+      if (this.focusId) {
+        const person = this.findPerson(this.focusId);
+        if (person) {
+          list.appendChild(this.expandedCard(person));
+          this.schedulePresence();
+          return;
+        }
+        this.focusId = "";
+      }
+      if (this.opened) {
+        list.appendChild(section(this.opened.name + (this.opened.loading ? " · loading" : "")));
+        if (this.opened.loading) {
+          const empty = document.createElement("p");
+          empty.className = "empty";
+          empty.textContent = "Loading the people in this " + this.opened.kind + "…";
+          list.appendChild(empty);
+          return;
+        }
+        this.appendPeople(list, this.opened.people || []);
+        return;
+      }
+      const searching = this.query.trim().length >= 2;
+      if (!searching) {
+        const group = this.openGroup();
+        const label = group ? group.name + (group.id === this.book.defaultGroupId ? " · landing page" : "") : "Saved groups";
+        list.appendChild(section(label));
+        if (group && group.note) {
+          const note = document.createElement("p");
+          note.className = "note";
+          note.textContent = group.note;
+          list.appendChild(note);
+        }
+        const people = group ? group.people.map((person) => applyEdits(group, person)) : [];
+        if (!people.length) {
+          const empty = document.createElement("p");
+          empty.className = "empty";
+          empty.textContent = group ? "This group is empty. Search to find people, departments, or groups." : "Search to find people, departments, or groups.";
+          list.appendChild(empty);
+        } else this.appendPeople(list, people);
+        return;
+      }
+      const departments = this.orgHits.filter((hit) => hit.kind === "department");
+      const groups = this.orgHits.filter((hit) => hit.kind === "group");
+      const units = this.orgHits.filter((hit) => hit.kind === "ou");
+      this.appendOrgSection(list, "Departments", departments);
+      this.appendOrgSection(list, "Groups", groups);
+      this.appendOrgSection(list, "Administrative units", units);
+      list.appendChild(section("People"));
+      if (!this.results.length) {
+        const empty = document.createElement("p");
+        empty.className = "empty";
+        empty.textContent = "No people match.";
+        list.appendChild(empty);
+      } else this.appendPeople(list, this.results);
+    }
+
+    appendOrgSection(list, title, hits) {
+      if (!hits.length) return;
+      list.appendChild(section(title));
+      hits.forEach((hit) => list.appendChild(this.orgCard(hit)));
+    }
+
+    appendPeople(list, people) {
+      const filtered = this.statusFilter ? people.filter((person) => this.statusBucket(person) === this.statusFilter) : people.slice();
+      if (this.statusFilter) {
+        const count = document.createElement("p");
+        count.className = "count";
+        count.textContent = "Showing " + filtered.length + " of " + people.length;
+        list.appendChild(count);
+      }
+      if (!filtered.length) {
+        const empty = document.createElement("p");
+        empty.className = "empty";
+        empty.textContent = this.statusFilter ? "No contacts match this status." : "";
+        if (empty.textContent) list.appendChild(empty);
+        return;
+      }
+      const grid = document.createElement("div");
+      grid.className = "grid";
+      list.appendChild(grid);
+      const step = 12;
+      const state = { index: 0 };
+      const more = () => {
+        const slice = filtered.slice(state.index, state.index + step);
+        state.index += slice.length;
+        slice.forEach((person) => grid.appendChild(this.personCard(applyEdits(this.openGroup(), person), this.inGroup(person.id))));
+        const old = list.querySelector("[data-more]");
+        if (old) old.remove();
+        if (state.index < filtered.length) {
+          const sentinel = document.createElement("p");
+          sentinel.className = "empty";
+          sentinel.dataset.more = "1";
+          sentinel.textContent = (filtered.length - state.index) + " more load as you scroll.";
+          list.appendChild(sentinel);
+          if (this.cardObserver) this.cardObserver.observe(sentinel);
+        }
+        this.schedulePresence();
+      };
+      this.cardObserver = new IntersectionObserver((entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) more();
+      }, { root: list, rootMargin: "240px" });
+      more();
+    }
+
+    statusBucket(person) {
+      const value = String(((this.presence[person.id] || person).availability) || "").toLowerCase();
+      if (!value || value === "presenceunknown") return "unknown";
+      if (value === "available" || value === "availableidle") return "available";
+      if (value === "away" || value === "berightback") return "away";
+      if (value === "offline" || value === "offwork") return "offline";
+      if (value === "busy" || value === "busyidle" || value === "donotdisturb" || value === "inacall" || value === "inameeting" || value === "presenting") return "busy";
+      return "unknown";
+    }
+
+    inGroup(id) {
+      const group = this.openGroup();
+      return !!(group && group.people.some((person) => person.id === id));
+    }
+
+    orgCard(hit) {
+      const row = document.createElement("article");
+      row.className = "card compact";
+      row.addEventListener("click", () => this.showOrg(hit));
+      const top = document.createElement("div");
+      top.className = "org";
+      const body = document.createElement("div");
+      const name = document.createElement("div");
+      name.className = "name";
+      name.textContent = hit.name;
+      const meta = document.createElement("div");
+      meta.className = "meta";
+      meta.textContent = (hit.kind === "ou" ? "Administrative unit" : hit.kind) + (hit.description ? " · " + hit.description : "");
+      body.append(name, meta);
+      const save = document.createElement("button");
+      save.type = "button";
+      save.className = "primary";
+      save.textContent = "Save";
+      save.addEventListener("click", (event) => {
+        event.stopPropagation();
+        this.saveOrg(hit);
+      });
+      const show = document.createElement("button");
+      show.type = "button";
+      show.textContent = "Show";
+      show.addEventListener("click", (event) => {
+        event.stopPropagation();
+        this.showOrg(hit);
+      });
+      const buttons = document.createElement("div");
+      buttons.className = "actions";
+      buttons.append(show, save);
+      top.append(body, buttons);
+      row.appendChild(top);
+      return row;
+    }
+
+    personCard(person, favorite) {
+      const row = document.createElement("article");
+      row.className = "card compact";
+      row.dataset.person = person.id;
+      row.addEventListener("mouseenter", () => this.refreshPresence(person.id));
+      row.addEventListener("click", (event) => {
+        if (event.target.closest("button, input, textarea, a, select")) return;
+        this.openContact(person);
+      });
+      const shown = this.presence[person.id] || person;
+      const top = document.createElement("div");
+      top.className = "card-top";
+      const tile = document.createElement("div");
+      tile.className = "tile";
+      tile.style.background = tileColor(person.displayName);
+      const pip = document.createElement("span");
+      pip.className = "pip";
+      pip.dataset.availability = shown.availability || "";
+      pip.dataset.person = person.id;
+      tile.append(pip, document.createTextNode(initials(person.displayName)));
+      const body = document.createElement("div");
+      const name = document.createElement("div");
+      name.className = "name";
+      name.textContent = person.displayName || "Unknown";
+      const presence = document.createElement("div");
+      presence.className = "presence status-line";
+      presence.dataset.person = person.id;
+      presence.textContent = presenceLabel(shown);
+      const meta = document.createElement("div");
+      meta.className = "meta";
+      meta.textContent = [person.title, person.department].filter(Boolean).join(" · ");
+      body.append(name, presence, meta);
+      const star = document.createElement("button");
+      star.className = "star";
+      star.type = "button";
+      star.textContent = favorite ? "★" : "☆";
+      star.setAttribute("aria-pressed", favorite ? "true" : "false");
+      star.setAttribute("aria-label", favorite ? "Remove from this group" : "Add to this group");
+      star.addEventListener("click", (event) => {
+        event.stopPropagation();
+        this.toggleMember(person);
+      });
+      top.append(tile, body, star);
+      row.appendChild(top);
+      return row;
+    }
+
+    expandedCard(person) {
+      const draft = this.draft && this.draft.id === person.id ? this.draft : {
+        id: person.id,
+        displayName: person.displayName || "",
+        note: this.privateNote(person),
+        phones: phoneParts(person.phones),
+      };
+      if (!draft.phones.length) draft.phones = [{ label: "Phone", number: "" }];
+      this.draft = draft;
+      const row = document.createElement("article");
+      row.className = "card";
+      const back = document.createElement("button");
+      back.type = "button";
+      back.className = "back";
+      back.textContent = "Back to list";
+      back.addEventListener("click", () => {
+        if (!this.leaveFocus()) return;
+        this.renderLists();
+      });
+      const name = document.createElement("label");
+      name.className = "field";
+      name.append("Display name");
+      const nameInput = document.createElement("input");
+      nameInput.type = "text";
+      nameInput.value = draft.displayName;
+      nameInput.addEventListener("input", () => {
+        draft.displayName = nameInput.value;
+        this.markContactDirty();
+      });
+      name.appendChild(nameInput);
+      const note = document.createElement("label");
+      note.className = "field";
+      note.append("Private note");
+      const noteInput = document.createElement("textarea");
+      noteInput.rows = 2;
+      noteInput.value = this.privateNote(person);
+      noteInput.placeholder = "Add a note";
+      noteInput.addEventListener("input", () => {
+        draft.note = noteInput.value;
+        this.markContactDirty();
+      });
+      note.appendChild(noteInput);
+      const facts = document.createElement("div");
+      facts.className = "facts";
+      this.paintFacts(facts, person);
+      const sharedBox = this.sharedEditor(person);
+      const numbers = this.numberList(person, draft);
+      const actions = document.createElement("div");
+      actions.className = "actions";
+      [["Call", () => this.placeCall(person, person.dial)], ["Transfer", () => this.transfer(person)], ["Consult", () => this.consult(person)], ["Conference", () => this.conference()], ["IM", () => this.openTeams(person, "chat")], ["Email", () => this.email(person)], ["Meeting", () => this.openTeams(person, "meeting")]].forEach(([label, run]) => {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.textContent = label;
+        button.addEventListener("click", run);
+        actions.appendChild(button);
+      });
+      const save = document.createElement("button");
+      save.type = "button";
+      save.className = "primary";
+      save.dataset.contactSave = "1";
+      save.hidden = true;
+      save.textContent = "Save changes";
+      save.addEventListener("click", () => this.saveContact(person, draft));
+      row.append(back, name, note, facts, sharedBox, numbers, actions, save);
+      const summary = this.personCard(person, this.inGroup(person.id));
+      summary.classList.remove("compact");
+      row.prepend(summary);
+      return row;
+    }
+
+    markContactDirty() {
+      this.dirty = true;
+      const button = this.ui && this.ui.list && this.ui.list.querySelector("[data-contact-save]");
+      if (button) button.hidden = false;
+    }
+
+    openContact(person) {
+      if (this.focusId === person.id) return;
+      if (this.focusId && !this.leaveFocus()) return;
+      this.focusId = person.id;
+      this.dirty = false;
+      this.sharedDirty = false;
+      this.draft = null;
+      this.renderLists();
+      this.loadContactDetail(person);
+    }
+
+    paintFacts(facts, person) {
+      facts.replaceChildren();
+      if (person.manager && person.manager.displayName) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.textContent = "Manager: " + person.manager.displayName;
+        button.addEventListener("click", () => this.openManager(person.manager));
+        facts.appendChild(button);
+      }
+      (person.emails || []).forEach((mail) => {
+        const link = document.createElement("a");
+        link.className = "meta";
+        link.href = "mailto:" + mail;
+        link.textContent = mail;
+        facts.appendChild(link);
+      });
+    }
+
+    openManager(manager) {
+      if (!manager || !manager.id) return;
+      let person = this.findPerson(manager.id);
+      if (!person) {
+        person = card(manager.id, manager.displayName || "Manager", manager.mail || "", "", "", "", []);
+        this.results = [person].concat(this.results || []);
+      }
+      this.focusId = "";
+      this.openContact(person);
+    }
+
+    async loadContactDetail(person) {
+      const stored = this.storedPerson(person.id) || person;
+      if (!this.token || !isGuid(person.id) || stored.detailLoaded) return;
+      stored.detailLoaded = true;
+      try {
+        const user = await readUserDetail(this.token, person.id);
+        const extras = extensionNumbers(user);
+        const seen = new Set((stored.phones || []).map((value) => String(value).replace(/\D/g, "")));
+        extras.forEach((value) => {
+          const digits = value.replace(/\D/g, "");
+          if (seen.has(digits)) return;
+          seen.add(digits);
+          stored.phones = (stored.phones || []).concat(value);
+        });
+        stored.emails = extraEmails(user, stored.mail || stored.userPrincipalName);
+        stored.manager = user.manager && user.manager.id ? {
+          id: user.manager.id,
+          displayName: user.manager.displayName || "",
+          mail: user.manager.mail || user.manager.userPrincipalName || "",
+        } : null;
+        if (this.focusId === person.id && !this.dirty) {
+          this.draft = null;
+          this.renderLists();
+        }
+      } catch {
+        stored.detailLoaded = false;
+      }
+    }
+
+    storedPerson(id) {
+      const pools = [this.openGroup() ? this.openGroup().people : [], this.results, this.opened ? this.opened.people : []];
+      for (let i = 0; i < pools.length; i += 1) {
+        const found = (pools[i] || []).find((item) => item.id === id);
+        if (found) return found;
+      }
+      return null;
+    }
+
+    leaveFocus() {
+      if ((this.dirty || this.sharedDirty) && !window.confirm("Leave without saving? Edits on this contact will be lost.")) return false;
+      this.dirty = false;
+      this.sharedDirty = false;
+      this.draft = null;
+      this.focusId = "";
+      return true;
+    }
+
+    findPerson(id) {
+      const pools = [this.openGroup() ? this.openGroup().people : [], this.results, this.opened ? this.opened.people : []];
+      for (let i = 0; i < pools.length; i += 1) {
+        const found = (pools[i] || []).find((person) => person.id === id);
+        if (found) return applyEdits(this.openGroup(), found);
+      }
+      return null;
+    }
+
+    async saveContact(person, draft) {
+      const phones = (draft.phones || []).map((phone) => String(typeof phone === "string" ? phone : (phone && phone.number) || "").trim()).filter(Boolean);
+      person.displayName = draft.displayName;
+      person.note = draft.note;
+      person.phones = phones;
+      this.privateNotes[person.id] = draft.note || "";
+      this.editMember(person.id, draft.displayName, draft.note);
+      this.savePhones(person, phones);
+      this.dirty = false;
+      this.draft = null;
+      const stored = await this.pushStore({ contactId: person.id, privateNote: this.privateNotes[person.id] });
+      this.toast(stored ? "Private note saved for you." : "Saved in this browser. Set the directory store address to keep it after a cache clear.");
+      this.renderLists();
+    }
+
+    numberList(person, draft) {
+      const numbers = document.createElement("div");
+      numbers.className = "numbers";
+      const items = (draft && draft.phones && draft.phones.length) ? draft.phones : phoneParts(person.phones);
+      const shown = items.length ? items : [{ label: "Phone", number: "" }];
+      if (!person.dial) person.dial = shown.map((item) => typeof item === "string" ? item : item.number).find(Boolean) || "";
+      const remember = () => {
+        if (!draft) return;
+        draft.phones = Array.from(numbers.querySelectorAll("input[type=tel]")).map((field) => field.value);
+        this.markContactDirty();
+      };
+      const addRow = (item) => {
+        const value = typeof item === "string" ? item : (item.number || "");
+        const kind = typeof item === "string" ? "Phone" : (item.label || "Phone");
+        const line = document.createElement("div");
+        line.className = "number";
+        const pick = document.createElement("input");
+        pick.type = "radio";
+        pick.name = "dial-" + person.id;
+        pick.checked = !!value && value === person.dial;
+        pick.setAttribute("aria-label", "Select " + kind);
+        const label = document.createElement("span");
+        label.className = "num-label";
+        label.textContent = kind;
+        const field = document.createElement("input");
+        field.type = "tel";
+        field.value = value;
+        field.placeholder = "Phone number";
+        field.setAttribute("aria-label", "Phone number");
+        const call = document.createElement("button");
+        call.type = "button";
+        call.textContent = "Call";
+        const drop = document.createElement("button");
+        drop.type = "button";
+        drop.textContent = "Remove";
+        pick.addEventListener("change", () => { person.dial = field.value.trim(); });
+        field.addEventListener("input", () => {
+          if (pick.checked) person.dial = field.value.trim();
+          remember();
+        });
+        call.addEventListener("click", () => {
+          person.dial = field.value.trim();
+          pick.checked = true;
+          this.placeCall(person, person.dial, kind === "Ext");
+        });
+        drop.addEventListener("click", () => {
+          line.remove();
+          remember();
+        if (!numbers.querySelector(".number")) addRow({ label: "Phone", number: "" });
+        });
+        line.append(pick, label, field, call, drop);
+        numbers.appendChild(line);
+      };
+      shown.forEach((item, index) => {
+        addRow(item);
+        if (index === 0 && !numbers.querySelector("input[type=radio]:checked")) {
+          const first = numbers.querySelector("input[type=radio]");
+          if (first) first.checked = true;
+        }
+      });
+      const add = document.createElement("button");
+      add.type = "button";
+      add.textContent = "Add number";
+      add.addEventListener("click", () => {
+        addRow({ label: "Phone", number: "" });
+        remember();
+      });
+      numbers.appendChild(add);
+      return numbers;
+    }
+
+    savePhones(person, phones) {
+      const clean = phones.map((phone) => String(phone || "").trim()).filter(Boolean);
+      person.phones = clean;
+      const group = this.ensureGroup();
+      let member = group.people.find((item) => item.id === person.id);
+      if (!member) {
+        member = slim(person);
+        group.people = [member].concat(group.people).slice(0, MAX);
+        group.extra = [slim(person)].concat(group.extra || []).slice(0, MAX);
+      }
+      member.phones = clean.slice();
+      group.edits = group.edits || {};
+      group.edits[person.id] = Object.assign({}, group.edits[person.id], { phones: clean.slice() });
+      this.saveBook();
+    }
+
+    async loadContext() {
+      if (this.preview || window.parent === window) return;
+      const info = await infinityRequest("getUserInfo", {}).catch(() => null);
+      const live = await infinityRequest("getUserInteractions", { details: true }).catch(() => null);
+      const queues = new Map();
+      const loggedIn = new Set();
+      [].concat((live && live.queue && live.queue.loggedIn) || []).forEach((queue) => {
+        const id = queue.queueId || queue.id;
+        if (!id) return;
+        loggedIn.add(id);
+        queues.set(id, queue.name || id);
+      });
+      [].concat((info && info.queues) || [], (live && live.queue && live.queue.access) || []).forEach((queue) => {
+        const id = queue.queueId || queue.id;
+        if (!id || queues.has(id)) return;
+        queues.set(id, queue.name || id);
+      });
+      this.queues = Array.from(queues, ([id, name]) => ({ id: id, name: name, loggedIn: loggedIn.has(id) }));
+      const raw = [].concat((live && live.interactions) || [], (live && live.viewing) || []);
+      const seen = new Set();
+      this.interactions = raw.filter((item) => {
+        if (!item || item.isCompleted) return false;
+        const id = item.interactionId || item.id;
+        if (!id || seen.has(id)) return false;
+        seen.add(id);
+        return true;
+      }).map((item) => ({
+        id: item.interactionId || item.id,
+        label: interactionLabel(item),
+        queueId: (item.queue && (item.queue.queueId || item.queue.id)) || "",
+        commType: item.commType || "",
+      }));
+      if (!this.interactionPinned) {
+        const active = this.interactions[0];
+        this.interactionId = active ? active.id : "";
+        if (active && active.queueId) this.queueId = active.queueId;
+      } else if (this.interactionId && !this.interactions.some((item) => item.id === this.interactionId)) {
+        this.interactionId = "";
+        this.interactionPinned = false;
+      }
+      if (!this.queuePinned || !this.queues.some((queue) => queue.id === this.queueId)) {
+        const preferred = this.queues.find((queue) => queue.loggedIn) || this.queues[0];
+        if (!this.interactionId || !this.queues.some((queue) => queue.id === this.queueId)) this.queueId = preferred ? preferred.id : "";
+        this.queuePinned = false;
+      }
+      this.fillContext();
+    }
+
+    fillContext() {
+      if (!this.ui) return;
+      const queue = this.ui.queue;
+      const interaction = this.ui.interaction;
+      queue.replaceChildren();
+      interaction.replaceChildren();
+      const noneQueue = document.createElement("option");
+      noneQueue.value = "";
+      noneQueue.textContent = this.queues.length ? "Select a queue" : "No queues";
+      queue.appendChild(noneQueue);
+      this.queues.forEach((item) => {
+        const option = document.createElement("option");
+        option.value = item.id;
+        option.textContent = item.name + (item.loggedIn ? " (logged in)" : "");
+        queue.appendChild(option);
+      });
+      const noneCall = document.createElement("option");
+      noneCall.value = "";
+      noneCall.textContent = this.interactions.length ? "No interaction" : "No active interaction";
+      interaction.appendChild(noneCall);
+      this.interactions.forEach((item) => {
+        const option = document.createElement("option");
+        option.value = item.id;
+        option.textContent = item.label;
+        interaction.appendChild(option);
+      });
+      queue.value = this.queues.some((item) => item.id === this.queueId) ? this.queueId : "";
+      interaction.value = this.interactions.some((item) => item.id === this.interactionId) ? this.interactionId : "";
+    }
+
+    schedulePresence() {
+      if (this.preview || this.presenceBlocked) return;
+      if (!this.presenceToken && !this.token) return;
+      clearTimeout(this.presenceTimer);
+      this.presenceTimer = setTimeout(() => this.refreshPresence(), 200);
+    }
+
+    async restoreDirectory() {
+      let saved = readToken();
+      if (!saved) saved = await idbGet(TOKEN_KEY);
+      if (!saved || (!saved.token && !saved.refresh)) return;
+      const expMs = Number(saved.exp || 0) * 1000;
+      const usable = saved.token && (!expMs || expMs > Date.now() + 120000);
+      if (usable) {
+        this.token = saved.token;
+        this.upn = saved.upn || this.upn || "";
+        return;
+      }
+      if (!saved.refresh) {
+        if (saved.token) {
+          this.token = saved.token;
+          this.upn = saved.upn || "";
+        }
+        return;
+      }
+      try {
+        const data = await refreshDirectoryToken(saved);
+        const payload = decodeJwt(data.access_token);
+        this.token = data.access_token;
+        this.upn = (payload && (payload.preferred_username || payload.upn)) || saved.upn || "";
+        const exp = (payload && payload.exp) || (data.expires_in ? Math.floor(Date.now() / 1000) + Number(data.expires_in) : 0);
+        writeToken(this.token, this.upn, exp, data.refresh_token || saved.refresh);
+      } catch {
+        if (saved.token) {
+          this.token = saved.token;
+          this.upn = saved.upn || "";
+        }
+      }
+    }
+
+    async restorePresence() {
+      const saved = readPresence();
+      if (!saved) return;
+      this.presenceClientId = saved.clientId || CLIENT_ID;
+      if (this.ui && this.ui.presenceClient) this.ui.presenceClient.value = saved.clientId && saved.clientId !== CLIENT_ID ? saved.clientId : "";
+      if (saved.token && (!saved.exp || saved.exp * 1000 > Date.now() + 60000)) {
+        this.presenceToken = saved.token;
+        return;
+      }
+      if (!saved.refresh) return;
+      try {
+        const data = await refreshPresenceToken(saved);
+        const payload = decodeJwt(data.access_token);
+        this.presenceToken = data.access_token;
+        this.presenceClientId = saved.clientId || CLIENT_ID;
+        writePresence({
+          token: data.access_token,
+          refresh: data.refresh_token || saved.refresh,
+          exp: (payload && payload.exp) || 0,
+          upn: (payload && (payload.preferred_username || payload.upn)) || saved.upn || "",
+          clientId: this.presenceClientId,
+        });
+      } catch { /* the panel opens if a live presence call is refused */ }
+    }
+
+    async signInPresence() {
+      if (this.busy) return;
+      const clientId = (this.ui.presenceClient.value || "").trim() || this.presenceClientId || CLIENT_ID;
+      this.busy = true;
+      this.ui.presenceCopy.textContent = "Opening Microsoft sign-in for presence…";
+      try {
+        if (this.oauth) this.oauth.cancel();
+        const verifier = randomVerifier(64);
+        const challenge = await codeChallenge(verifier);
+        const state = randomVerifier(16);
+        const auth = new URL(AUTHORITY + "/oauth2/v2.0/authorize");
+        auth.searchParams.set("client_id", clientId);
+        auth.searchParams.set("response_type", "code");
+        auth.searchParams.set("response_mode", "query");
+        auth.searchParams.set("redirect_uri", REDIRECT_URI);
+        auth.searchParams.set("scope", PRESENCE_SCOPES.join(" "));
+        auth.searchParams.set("code_challenge", challenge);
+        auth.searchParams.set("code_challenge_method", "S256");
+        auth.searchParams.set("state", state);
+        auth.searchParams.set("prompt", "consent");
+        const popup = window.open(auth.toString(), "teams_directory_presence", "width=520,height=680");
+        if (!popup) {
+          this.ui.presenceCopy.textContent = "The browser blocked the sign-in window. Allow popups for Infinity, then try again.";
+          return;
+        }
+        const token = await this.waitForHelper(popup, verifier, clientId);
+        const payload = decodeJwt(token.access_token);
+        const scopes = String((payload && payload.scp) || "");
+        if (!/Presence\.Read/.test(scopes)) {
+          this.ui.presenceClientWrap.hidden = false;
+          this.ui.presenceCopy.textContent = "Microsoft signed that account in, but the token does not include Presence.Read.All. Use an app registration that has that permission, enter its client ID, and sign in again.";
+          return;
+        }
+        this.presenceToken = token.access_token;
+        this.presenceClientId = clientId;
+        this.presenceBlocked = false;
+        this.presenceDismissed = false;
+        writePresence({
+          token: token.access_token,
+          refresh: token.refresh_token || "",
+          exp: (payload && payload.exp) || 0,
+          upn: (payload && (payload.preferred_username || payload.upn)) || "",
+          clientId: clientId,
+        });
+        this.ui.presence.hidden = true;
+        this.toast("Presence account saved" + (payload && payload.preferred_username ? " for " + payload.preferred_username : "") + ".");
+        this.refreshPresence();
+      } catch (error) {
+        if (error && error.cancelled) return;
+        const message = (error && error.message) || "Presence sign-in did not finish.";
+        if (/scope|AADSTS|consent|application|client/i.test(message)) this.ui.presenceClientWrap.hidden = false;
+        this.ui.presenceCopy.textContent = message;
+      } finally {
+        this.busy = false;
+      }
+    }
+
+    showPresenceGate(message) {
+      if (!this.ui || !this.ui.presence || this.presenceDismissed) return;
+      this.ui.presence.hidden = false;
+      this.ui.presenceCopy.textContent = message;
+    }
+
+    async refreshPresence(onlyId) {
+      if (this.presenceReady) {
+        try { await this.presenceReady; } catch { /* ignore */ }
+        this.presenceReady = null;
+      }
+      const now = Date.now();
+      if (onlyId && this.presenceFetched && now - (this.presenceFetched[onlyId] || 0) < 3000) return;
+      const ids = onlyId
+        ? [onlyId].filter(isGuid)
+        : (this.ui ? Array.from(this.ui.list.querySelectorAll(".pip[data-person], .dot[data-person]")).map((dot) => dot.dataset.person).filter(isGuid).slice(0, MAX) : []);
+      const token = this.presenceToken || this.token;
+      if (!token || !ids.length || this.presenceBlocked) return;
+      this.presenceFetched = this.presenceFetched || {};
+      ids.forEach((id) => { this.presenceFetched[id] = now; });
+      try {
+        const response = await fetch(GRAPH + "/communications/getPresencesByUserId", {
+          method: "POST",
+          headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
+          body: JSON.stringify({ ids: ids }),
+        });
+        const body = await response.json().catch(() => ({}));
+        if (response.status === 401 || response.status === 403) {
+          this.presenceBlocked = true;
+          const detail = (body.error && body.error.message) || "Microsoft refused the presence request.";
+          const who = this.presenceToken ? "The saved presence account was refused. " : "The directory sign-in cannot read other people's presence. ";
+          this.showPresenceGate(who + detail + " Sign in with an account that has Presence.Read.All. That account is saved in this browser.");
+          return;
+        }
+        if (!response.ok) return;
+        (body.value || []).forEach((item) => {
+          this.presence[item.id] = { availability: item.availability || "", activity: item.activity || "" };
+        });
+        this.paintPresence();
+      } catch { /* presence is optional */ }
+    }
+
+    paintPresence() {
+      if (!this.ui) return;
+      this.ui.list.querySelectorAll(".pip[data-person], .dot[data-person]").forEach((dot) => {
+        const shown = this.presence[dot.dataset.person];
+        if (!shown) return;
+        dot.dataset.availability = shown.availability || "";
+        const card = dot.closest("article");
+        const label = card && card.querySelector(".presence");
+        if (label) label.textContent = presenceLabel(shown);
+        if (card && card.classList.contains("compact") && this.statusFilter) card.hidden = this.statusBucket({ id: dot.dataset.person }) !== this.statusFilter;
+      });
+    }
+
+    async placeCall(person, phone, asExtension) {
+      const typed = String(phone || person.dial || (person.phones && person.phones[0]) || "").trim();
+      const digits = typed.replace(/\D/g, "");
+      const extension = asExtension || (digits.length >= 2 && digits.length <= 6 && typed.replace(/[^\d]/g, "") === digits);
+      const number = extension ? digits : toE164(typed);
+      if (!number) {
+        this.toast(typed ? "Add an area code. Infinity dials that number as E.164." : "Enter a phone number to call.");
+        return;
+      }
+      if (!this.queueId) {
+        this.toast("Select a queue first. There is no active interaction to take the queue from.");
+        return;
+      }
+      try {
+        await infinityRequest("createInteraction", {
+          commType: "voice",
+          queueId: this.queueId,
+          to: number,
+          phone: number,
+          name: person.displayName,
+          navigateTo: true,
+        });
+        this.toast("Calling " + number + ".");
+      } catch (error) {
+        this.toast(error.message || "Call failed.");
+      }
+    }
+
+    async transfer(person) {
+      if (!this.interactionId) {
+        this.toast("Select the interaction to transfer. None is active.");
+        return;
+      }
+      const raw = String(person.dial || (person.phones && person.phones[0]) || person.mail || person.userPrincipalName || "").trim();
+      const target = isPhone(raw) ? toE164(raw) : raw;
+      if (!target) {
+        this.toast(isPhone(raw) ? "Add an area code. Infinity dials that number as E.164." : "This contact has no number or email to transfer to.");
+        return;
+      }
+      try {
+        await infinityRequest("transferInteraction", {
+          interactionId: this.interactionId,
+          targetId: target,
+          targetName: person.displayName,
+          transferType: "blind",
+        });
+        this.toast("Transferring to " + target + ".");
+      } catch (error) {
+        this.toast(error.message || "Transfer failed.");
+      }
+    }
+
+    async consult(person) {
+      if (!this.interactionId) {
+        this.toast("Select a voice interaction to consult. None is active.");
+        return;
+      }
+      const typed = String(person.dial || (person.phones && person.phones[0]) || "").trim();
+      const phone = toE164(typed);
+      const mail = person.mail || person.userPrincipalName || "";
+      if (typed && !phone) {
+        this.toast("Add an area code. Infinity dials that number as E.164.");
+        return;
+      }
+      try {
+        await infinityRequest("consultCall", phone
+          ? { interactionId: this.interactionId, phoneNumber: phone }
+          : { interactionId: this.interactionId, transferTo: mail });
+        this.toast("Consulting " + (phone || person.displayName) + ". Use Conference to join the caller, or Transfer to complete.");
+      } catch (error) {
+        this.toast(error.message || "Consult failed.");
+      }
+    }
+
+    async conference() {
+      if (!this.interactionId) {
+        this.toast("Select the interaction to conference. Start a consult first.");
+        return;
+      }
+      try {
+        await infinityRequest("completeConference", { interactionId: this.interactionId });
+        this.toast("Conference started.");
+      } catch (error) {
+        this.toast(error.message || "Conference failed.");
+      }
+    }
+
+    email(person) {
+      const mail = person.mail || person.userPrincipalName;
+      if (!mail) {
+        this.toast("This contact has no email address.");
+        return;
+      }
+      const link = document.createElement("a");
+      link.href = "mailto:" + mail;
+      link.style.display = "none";
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+    }
+
+    openTeams(person, kind) {
+      const mail = person.mail || person.userPrincipalName;
+      if (!mail) {
+        this.toast("This contact has no email for Teams.");
+        return;
+      }
+      if (kind === "meeting") {
+        window.open("https://teams.microsoft.com/l/meeting/new?attendees=" + encodeURIComponent(mail) + "&subject=" + encodeURIComponent("Meeting with " + (person.displayName || mail)), "_blank", "noopener");
+        return;
+      }
+      const tab = window.open("https://teams.microsoft.com/l/chat/0/0?users=" + encodeURIComponent(mail), "_blank", "noopener");
+      if (!tab) this.toast("Allow popups to open the Teams chat.");
+    }
+
+    toast(message) {
+      const node = this.ui && this.ui.toast;
+      if (!node) return;
+      node.hidden = false;
+      node.textContent = message;
+      clearTimeout(this.toastTimer);
+      this.toastTimer = setTimeout(() => { node.hidden = true; }, 6000);
+    }
+
+    toggleMember(person) {
+      const current = this.openGroup();
+      const inCurrent = current && current.people.some((item) => item.id === person.id);
+      if (inCurrent) {
+        this.removeFromGroup(current, person);
+        return;
+      }
+      if (this.book.groups.length) {
+        this.pendingFavorite = person;
+        this.showFavoritePicker(person);
+        return;
+      }
+      this.addToGroup(this.ensureGroup(), person);
+    }
+
+    showFavoritePicker(person) {
+      const box = this.ui.favGroups;
+      box.replaceChildren();
+      this.ui.favTitle.textContent = "Add " + (person.displayName || "this contact") + " to which group?";
+      this.book.groups.forEach((group) => {
+        const button = document.createElement("button");
+        button.type = "button";
+        const already = group.people.some((item) => item.id === person.id);
+        button.textContent = already ? "Already in " + group.name : group.name;
+        button.disabled = already;
+        button.addEventListener("click", () => {
+          this.addToGroup(group, person);
+          this.pendingFavorite = null;
+          this.ui.fav.hidden = true;
+        });
+        box.appendChild(button);
+      });
+      this.ui.fav.hidden = false;
+    }
+
+    addToGroup(group, person) {
+      const hidden = new Set(group.hidden || []);
+      hidden.delete(person.id);
+      if (!group.people.some((item) => item.id === person.id)) {
+        group.people = [slim(person)].concat(group.people).slice(0, MAX);
+        group.extra = [slim(person)].concat(group.extra || []).slice(0, MAX);
+      }
+      group.hidden = Array.from(hidden);
+      this.activeGroupId = group.id;
+      this.saveBook();
+      this.fillGroups();
+      this.renderLists();
+      this.toast("Saved in " + group.name + ".");
+    }
+
+    removeFromGroup(group, person) {
+      const hidden = new Set(group.hidden || []);
+      group.people = group.people.filter((item) => item.id !== person.id);
+      group.extra = (group.extra || []).filter((item) => item.id !== person.id);
+      hidden.add(person.id);
+      group.hidden = Array.from(hidden);
+      this.saveBook();
+      this.renderLists();
+    }
+
+    editMember(id, displayName, note) {
+      const group = this.ensureGroup();
+      group.edits = group.edits || {};
+      group.edits[id] = Object.assign({}, group.edits[id], { displayName: displayName, note: note });
+      if (!group.people.some((item) => item.id === id)) {
+        const found = this.results.concat((this.opened && this.opened.people) || []).find((item) => item.id === id);
+        if (found) group.people = [slim(found)].concat(group.people).slice(0, MAX);
+      }
+      this.saveBook();
+    }
+
+    createGroup() {
+      if (!this.keepGroupEdits()) return;
+      const group = makeGroup("New group", "manual", "", []);
+      this.book.groups.push(group);
+      this.activeGroupId = group.id;
+      this.saveBook();
+      this.fillGroups();
+      this.renderLists();
+      if (this.ui.groupName) this.ui.groupName.focus();
+    }
+
+    saveGroup() {
+      const group = this.openGroup();
+      if (!group) return;
+      group.name = (this.ui.groupName.value || "").trim() || "Untitled group";
+      group.note = this.ui.groupNote.value || "";
+      this.ui.groupName.value = group.name;
+      this.saveBook();
+      this.fillGroups();
+      this.renderLists();
+      this.paintGroupSave();
+      this.toast("Saved " + group.name + ".");
+    }
+
+    unsavedGroup() {
+      const group = this.openGroup();
+      if (!group || !this.ui || !this.ui.groupName) return false;
+      return (this.ui.groupName.value || "") !== (group.name || "") || (this.ui.groupNote.value || "") !== (group.note || "");
+    }
+
+    paintGroupSave() {
+      if (!this.ui || !this.ui.saveGroup) return;
+      const dirty = this.unsavedGroup();
+      this.ui.saveGroup.hidden = !dirty;
+      this.ui.saveGroup.textContent = "Save changes";
+      this.ui.saveGroup.classList.toggle("primary", dirty);
+    }
+
+    keepGroupEdits() {
+      if (!this.unsavedGroup()) return true;
+      return window.confirm("Group name or note is not saved. Leave and lose those changes?");
+    }
+
+    renameGroup(name) {
+      this.ui.groupName.value = name;
+      this.paintGroupSave();
+    }
+
+    noteGroup(note) {
+      const group = this.openGroup();
+      if (!group) return;
+      group.note = note;
+      this.saveBook();
+    }
+
+    makeLanding() {
+      const group = this.openGroup();
+      if (!group) {
+        this.toast("Create or select a group first.");
+        return;
+      }
+      this.book.defaultGroupId = group.id;
+      this.saveBook();
+      this.fillGroups();
+      this.renderLists();
+      this.toast(group.name + " will open the next time you sign in.");
+    }
+
+    configPayload() {
+      return JSON.stringify({
+        kind: "infinity-teams-directory-config",
+        version: 1,
+        exportedAt: new Date().toISOString(),
+        savedFor: this.upn || "",
+        storeUrl: this.storeBase(),
+        note: "Restore onto any sign-in. The username does not have to match.",
+        book: this.book,
+      }, null, 2);
+    }
+
+    async downloadConfig() {
+      this.configText = this.configPayload();
+      const result = await this.writeConfigFile(this.configText);
+      if (result === true) return;
+      this.ui.exportPanel.hidden = false;
+      if (result !== "cancel") this.toast("No file was saved. Choose a folder, or copy the config.");
+    }
+
+    async chooseConfigFolder() {
+      this.configText = this.configText || this.configPayload();
+      if (await this.writeConfigFile(this.configText) === true) {
+        this.ui.exportPanel.hidden = true;
+        return;
+      }
+      this.toast("This window cannot open a folder picker. Use Copy config instead.");
+    }
+
+    async writeConfigFile(text) {
+      const name = "teams-directory-config.json";
+      if (!window.showSaveFilePicker) return false;
+      try {
+        const handle = await window.showSaveFilePicker({
+          suggestedName: name,
+          types: [{ description: "Teams Directory config", accept: { "application/json": [".json"] } }],
+        });
+        const writable = await handle.createWritable();
+        await writable.write(text);
+        await writable.close();
+        this.toast("Saved " + (handle.name || name) + ". Open the folder you just selected to confirm it is there.");
+        return true;
+      } catch (error) {
+        if (error && error.name === "AbortError") return "cancel";
+        return false;
+      }
+    }
+
+    async copyConfig() {
+      const text = this.configText || this.configPayload();
+      try {
+        await navigator.clipboard.writeText(text);
+        this.toast("Copied. Paste it into Notepad and save it as teams-directory-config.json.");
+      } catch {
+        this.toast("Copy was blocked. Select the text in the box below and copy it yourself.");
+        this.showConfigText(text);
+      }
+    }
+
+    showConfigText(text) {
+      let box = this.ui.exportPanel.querySelector("textarea");
+      if (!box) {
+        box = document.createElement("textarea");
+        box.rows = 8;
+        box.readOnly = true;
+        this.ui.exportPanel.appendChild(box);
+      }
+      box.value = text;
+      box.focus();
+      box.select();
+    }
+
+    restoreConfig(file) {
+      const reader = new FileReader();
+      reader.onload = () => {
+        try {
+          const data = JSON.parse(String(reader.result || ""));
+          const book = data && data.book && Array.isArray(data.book.groups) ? data.book : (data && Array.isArray(data.groups) ? data : null);
+          if (!book) throw new Error("That file is not a Teams Directory config.");
+          const previous = (data && (data.savedFor || data.upn)) || "";
+          const current = this.upn || "";
+          let message = "Restore groups, notes, and numbers onto this browser?";
+          if (previous && current && previous.toLowerCase() !== current.toLowerCase()) {
+            message = "This file was saved for " + previous + ". You are signed in as " + current + ". Restore it for " + current + "? The username does not have to match.";
+          } else if (previous && !current) {
+            message = "This file was saved for " + previous + ". Restore it here? It will follow the next sign-in even if the username changed.";
+          } else if (current) {
+            message = "Restore groups, notes, and numbers for " + current + "?";
+          }
+          if (!window.confirm(message)) return;
+          this.book = { defaultGroupId: book.defaultGroupId || "", groups: book.groups };
+          if (data && data.storeUrl && !this.infinityStoreUrl()) {
+            this.storeUrl = String(data.storeUrl).trim().replace(/\/$/, "");
+            try { localStorage.setItem(STORE_KEY, this.storeUrl); } catch { /* ignore */ }
+          }
+          this.activeGroupId = this.book.defaultGroupId || (this.book.groups[0] && this.book.groups[0].id) || "";
+          this.focusId = "";
+          this.dirty = false;
+          this.draft = null;
+          this.opened = null;
+          this.saveBook();
+          writePending(this.book);
+          this.fillGroups();
+          this.renderLists();
+          this.toast(current ? "Config restored for " + current + "." : "Config restored. It will follow the next sign-in.");
+        } catch (error) {
+          this.toast((error && error.message) || "Could not read that config file.");
+        }
+      };
+      reader.readAsText(file);
+    }
+
+    deleteGroup() {
+      if (!this.keepGroupEdits()) return;
+      const group = this.openGroup();
+      if (!group) return;
+      this.book.groups = this.book.groups.filter((item) => item.id !== group.id);
+      if (this.book.defaultGroupId === group.id) this.book.defaultGroupId = "";
+      this.activeGroupId = this.book.defaultGroupId || (this.book.groups[0] && this.book.groups[0].id) || "";
+      this.saveBook();
+      this.fillGroups();
+      this.renderLists();
+    }
+
+    async showOrg(hit) {
+      if (!this.token) {
+        this.toast("Sign in before opening a department or group.");
+        return;
+      }
+      this.opened = { name: hit.name, kind: hit.kind, sourceId: hit.id, people: [], loading: true };
+      this.renderLists();
+      try {
+        const people = await membersOf(this.token, hit);
+        if (!this.opened || this.opened.sourceId !== hit.id) return;
+        this.opened.people = people.slice(0, MAX);
+        this.opened.loading = false;
+        this.renderLists();
+      } catch (error) {
+        this.opened = null;
+        this.toast((error && error.message) || "Could not load that group.");
+        this.renderLists();
+      }
+    }
+
+    async saveOrg(hit) {
+      if (!this.token) {
+        this.toast("Sign in before saving a directory group.");
+        return;
+      }
+      this.toast("Saving " + hit.name + "…");
+      try {
+        const people = await membersOf(this.token, hit);
+        const group = makeGroup(hit.name, hit.kind, hit.id, people);
+        this.book.groups.push(group);
+        this.activeGroupId = group.id;
+        if (!this.book.defaultGroupId) this.book.defaultGroupId = group.id;
+        this.saveBook();
+        this.query = "";
+        this.ui.search.value = "";
+        this.orgHits = [];
+        this.fillGroups();
+        this.renderLists();
+        this.schedulePresence();
+        this.toast("Saved " + group.people.length + " people in " + group.name + ".");
+      } catch (error) {
+        this.toast(error.message || "Could not save that group.");
+      }
+    }
+
+    async ensureHomeGroup() {
+      if (!this.token || this.preview || this.homeLoaded) return;
+      this.homeLoaded = true;
+      try {
+        const me = await graphGet(this.token, GRAPH + "/me?$select=" + USER_SELECT + ",onPremisesDistinguishedName");
+        const department = String(me.department || "").trim();
+        const ou = firstOu(me.onPremisesDistinguishedName);
+        const name = department || ou;
+        if (!name) return;
+        let group = this.book.groups.find((item) => item.kind === "department" && (item.sourceId === name || item.name === name));
+        if (!group) {
+          const people = await membersOf(this.token, { id: name, name: name, kind: "department" });
+          const self = userCard(me);
+          if (self.id && !people.some((person) => person.id === self.id)) people.unshift(self);
+          group = makeGroup(name, "department", name, people);
+          if (!group.note && ou && ou !== name) group.note = "OU: " + ou;
+          this.book.groups.unshift(group);
+          this.book.defaultGroupId = group.id;
+          this.activeGroupId = group.id;
+          this.saveBook();
+          this.fillGroups();
+          if (!this.query.trim()) this.renderLists();
+          this.toast(name + " is your landing group.");
+          return;
+        }
+        if (!this.book.defaultGroupId) {
+          this.book.defaultGroupId = group.id;
+          this.activeGroupId = group.id;
+          this.saveBook();
+          this.fillGroups();
+        }
+        await this.refreshLanding();
+      } catch (error) {
+        this.homeLoaded = false;
+        this.toast((error && error.message) || "Could not load your department.");
+      }
+    }
+
+    async refreshLanding() {
+      const group = this.openGroup();
+      if (!this.token || !group || group.kind === "manual" || !group.sourceId) return;
+      try {
+        const people = await membersOf(this.token, { id: group.sourceId, name: group.name, kind: group.kind });
+        const hidden = new Set(group.hidden || []);
+        const extras = group.extra || [];
+        const seen = new Set();
+        group.people = people.concat(extras).filter((person) => {
+          if (!person || hidden.has(person.id) || seen.has(person.id)) return false;
+          seen.add(person.id);
+          return true;
+        }).slice(0, MAX);
+        this.saveBook();
+        if (!this.query.trim()) this.renderLists();
+      } catch (error) {
+        this.toast((error && error.message) || "Showing the last saved cards for this group.");
+      }
+    }
+
+    openGroup() {
+      return this.book.groups.find((group) => group.id === this.activeGroupId) || null;
+    }
+
+    ensureGroup() {
+      let group = this.openGroup();
+      if (group) return group;
+      group = makeGroup("Favorites", "manual", "", []);
+      this.book.groups.push(group);
+      this.activeGroupId = group.id;
+      if (!this.book.defaultGroupId) this.book.defaultGroupId = group.id;
+      this.fillGroups();
+      return group;
+    }
+
+    selectGroup(id) {
+      if (id === this.activeGroupId) return;
+      if (!this.keepGroupEdits()) {
+        if (this.ui.groups) this.ui.groups.value = this.activeGroupId;
+        return;
+      }
+      if (this.focusId && !this.leaveFocus()) {
+        if (this.ui.groups) this.ui.groups.value = this.activeGroupId;
+        return;
+      }
+      this.focusId = "";
+      this.activeGroupId = id;
+      this.query = "";
+      if (this.ui.search) this.ui.search.value = "";
+      this.opened = null;
+      this.fillGroups();
+      this.renderLists();
+      this.refreshLanding();
+    }
+
+    fillGroups() {
+      if (!this.ui || !this.ui.groups) return;
+      const select = this.ui.groups;
+      select.replaceChildren();
+      if (!this.book.groups.length) {
+        const option = document.createElement("option");
+        option.value = "";
+        option.textContent = "No saved groups";
+        select.appendChild(option);
+      }
+      this.book.groups.forEach((group) => {
+        const option = document.createElement("option");
+        option.value = group.id;
+        option.textContent = group.name + (group.id === this.book.defaultGroupId ? " · landing" : "");
+        select.appendChild(option);
+      });
+      if (this.book.groups.some((group) => group.id === this.activeGroupId)) select.value = this.activeGroupId;
+      this.fillGroupFields();
+      this.paintGroupButtons();
+      this.paintGroupSave();
+    }
+
+    paintGroupButtons() {
+      const bar = this.ui && this.ui.groupButtons;
+      if (!bar) return;
+      bar.replaceChildren();
+      this.book.groups.forEach((group) => {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.textContent = group.name || "Untitled group";
+        button.setAttribute("aria-pressed", group.id === this.activeGroupId ? "true" : "false");
+        button.addEventListener("click", () => this.selectGroup(group.id));
+        bar.appendChild(button);
+      });
+    }
+
+    fillGroupFields() {
+      const group = this.openGroup();
+      if (!this.ui.groupName) return;
+      this.ui.groupName.value = group ? group.name : "";
+      this.ui.groupNote.value = group ? (group.note || "") : "";
+      this.ui.groupName.disabled = !group;
+      this.ui.groupNote.disabled = !group;
+    }
+
+    visiblePeople() {
+      if (this.query.trim().length >= 2 && this.scope === "people") return this.results;
+      const group = this.openGroup();
+      return group ? group.people : [];
+    }
+
+    saveBook() {
+      writeBook(this.upn, this.book);
+      clearTimeout(this.bookPush);
+      this.bookPush = setTimeout(() => this.pushStore({ book: this.book }), 600);
+    }
+
+    storeBase() {
+      return this.infinityStoreUrl() || String(this.storeUrl || "").trim().replace(/\/$/, "");
+    }
+
+    privateNote(person) {
+      if (this.privateNotes && Object.prototype.hasOwnProperty.call(this.privateNotes, person.id)) return this.privateNotes[person.id];
+      return person.note || "";
+    }
+
+    sharedEditor(person) {
+      const box = document.createElement("div");
+      const current = this.shared[person.id] || { phones: [], note: "" };
+      const note = document.createElement("label");
+      note.className = "field";
+      note.append("Public note");
+      const noteInput = document.createElement("textarea");
+      noteInput.rows = 2;
+      noteInput.value = current.note || "";
+      noteInput.placeholder = "Seen by every agent";
+      note.appendChild(noteInput);
+      const phones = document.createElement("div");
+      phones.className = "numbers";
+      const values = (current.phones || []).slice();
+      const paint = () => {
+        phones.replaceChildren();
+        const title = document.createElement("div");
+        title.className = "meta";
+        title.textContent = "Corrected numbers — directory numbers stay above";
+        phones.appendChild(title);
+        (values.length ? values : [""]).forEach((value, index) => {
+          const line = document.createElement("div");
+          line.className = "corrected";
+          const label = document.createElement("span");
+          label.className = "num-label";
+          label.textContent = "Corrected";
+          const field = document.createElement("input");
+          field.type = "tel";
+          field.value = value;
+          field.addEventListener("input", () => {
+            values[index] = field.value;
+            this.sharedDirty = true;
+            save.hidden = false;
+          });
+          const call = document.createElement("button");
+          call.type = "button";
+          call.textContent = "Call";
+          call.addEventListener("click", () => this.placeCall(person, field.value.trim()));
+          line.append(label, field, call);
+          phones.appendChild(line);
+        });
+      };
+      const save = document.createElement("button");
+      save.type = "button";
+      save.className = "primary";
+      save.hidden = true;
+      save.textContent = "Save for everyone";
+      save.addEventListener("click", () => this.saveShared(person, noteInput.value, values));
+      noteInput.addEventListener("input", () => {
+        this.sharedDirty = true;
+        save.hidden = false;
+      });
+      const add = document.createElement("button");
+      add.type = "button";
+      add.textContent = "Add corrected number";
+      add.addEventListener("click", () => {
+        values.push("");
+        this.sharedDirty = true;
+        save.hidden = false;
+        paint();
+      });
+      paint();
+      box.append(note, phones, add, save);
+      return box;
+    }
+
+    async saveShared(person, note, phones) {
+      const cleaned = phones.map((value) => String(value || "").trim()).filter(Boolean);
+      this.shared[person.id] = { phones: cleaned, note: note || "" };
+      this.sharedDirty = false;
+      const stored = await this.pushStore({ contactId: person.id, phones: cleaned, publicNote: note || "" });
+      this.toast(stored ? "Saved for every agent." : "Not saved to the directory store. Check the store address and sign-in.");
+      if (stored && this.focusId === person.id) this.renderLists();
+    }
+
+    async freshDirectoryToken(force) {
+      let saved = readToken();
+      if (!saved) saved = await idbGet(TOKEN_KEY);
+      if (!saved) return this.token;
+      const expMs = Number(saved.exp || 0) * 1000;
+      const usable = !force && saved.token && (!expMs || expMs > Date.now() + 120000);
+      if (usable) {
+        this.token = saved.token;
+        return this.token;
+      }
+      if (!saved.refresh) return this.token || saved.token || "";
+      const data = await refreshDirectoryToken(saved);
+      const payload = decodeJwt(data.access_token);
+      this.token = data.access_token;
+      this.upn = (payload && (payload.preferred_username || payload.upn)) || saved.upn || this.upn || "";
+      const exp = (payload && payload.exp) || (data.expires_in ? Math.floor(Date.now() / 1000) + Number(data.expires_in) : 0);
+      writeToken(this.token, this.upn, exp, data.refresh_token || saved.refresh);
+      return this.token;
+    }
+
+    async storeRequest(method, body) {
+      const base = this.storeBase();
+      if (!base) return null;
+      const send = async () => {
+        const headers = { Authorization: "Bearer " + this.token };
+        const init = { method: method, headers: headers };
+        if (body) {
+          headers["Content-Type"] = "application/json";
+          init.body = JSON.stringify(body);
+        }
+        return fetch(base + "/api/directory", init);
+      };
+      try {
+        await this.freshDirectoryToken(false);
+      } catch { /* the current token is tried once */ }
+      if (!this.token) return null;
+      let response = await send();
+      if (response.status !== 401) return response;
+      try {
+        await this.freshDirectoryToken(true);
+      } catch {
+        return response;
+      }
+      if (!this.token) return response;
+      return send();
+    }
+
+    async pullStore() {
+      const base = this.storeBase();
+      if (!base || !this.token) return;
+      try {
+        const response = await this.storeRequest("GET");
+        if (!response || !response.ok) throw new Error("store");
+        const data = await response.json();
+        this.shared = data.shared || {};
+        this.privateNotes = data.privateNotes || {};
+        const book = data.book;
+        if (book && Array.isArray(book.groups)) {
+          this.book = { defaultGroupId: book.defaultGroupId || "", groups: book.groups };
+          this.activeGroupId = this.book.defaultGroupId || (this.book.groups[0] && this.book.groups[0].id) || "";
+          writeBook(this.upn, this.book);
+          if (this.ui) {
+            this.fillGroups();
+            if (!this.query.trim()) this.renderLists();
+          }
+        } else if (this.book.groups.length) {
+          this.pushStore({ book: this.book });
+        }
+      } catch {
+        this.toast("Directory store is offline. Using the copy saved in this browser.");
+      }
+    }
+
+    async pushStore(body) {
+      const base = this.storeBase();
+      if (!base || !this.token || !body) return false;
+      try {
+        const response = await this.storeRequest("PUT", body);
+        return !!(response && response.ok);
+      } catch {
+        return false;
+      }
+    }
+
+    toggleFavorite(person) {
+      this.toggleMember(person);
+    }
+
+    setStatus(text, ok) {
+      this.ui.status.textContent = text;
+      this.ui.status.dataset.state = ok ? "ok" : "pending";
+    }
+  }
+
+  function tileColor(name) {
+    const colors = ["#7b61ff", "#3ddc84", "#4aa3ff", "#f0a202", "#e85d75", "#2ec4b6"];
+    let index = 0;
+    const text = String(name || "");
+    for (let i = 0; i < text.length; i += 1) index = (index + text.charCodeAt(i)) % colors.length;
+    return colors[index];
+  }
+
+  function presenceLabel(person) {
+    if (!person || !person.availability) return "Presence unknown";
+    return person.activity && person.activity !== person.availability ? person.availability + " · " + person.activity : person.availability;
+  }
+
+  function interactionLabel(item) {
+    const customer = item.customer || {};
+    const source = item.sourceDetails || {};
+    const who = customer.name || source.name || source.phoneNumber || customer.email || "";
+    const kind = item.commType || item.initialCommType || "interaction";
+    return [kind, who].filter(Boolean).join(" · ") || (item.interactionId || item.id);
+  }
+
+  function isGuid(value) {
+    return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(value || ""));
+  }
+
+  function infinityRequest(method, params) {
+    return new Promise((resolve, reject) => {
+      const requestId = "td-" + randomVerifier(12);
+      const timer = setTimeout(() => {
+        window.removeEventListener("message", onMessage);
+        reject(new Error("Infinity did not answer " + method + "."));
+      }, 8000);
+      function onMessage(event) {
+        const data = event.data;
+        if (!data || data.type !== "api-response" || data.requestId !== requestId) return;
+        clearTimeout(timer);
+        window.removeEventListener("message", onMessage);
+        if (data.success === false || data.error) {
+          const text = typeof data.error === "string" ? data.error : (data.error && data.error.message) || "Infinity refused that action.";
+          reject(new Error(text));
+          return;
+        }
+        resolve(data.data);
+      }
+      window.addEventListener("message", onMessage);
+      const target = window.parent && window.parent !== window ? window.parent : window;
+      target.postMessage({ type: "api-request", requestId: requestId, method: method, params: params || {} }, "*");
+    });
+  }
+
+  function isPhone(value) {
+    return String(value || "").replace(/\D/g, "").length >= 7 && !/@/.test(String(value || ""));
+  }
+
+  function toE164(input) {
+    const raw = String(input || "").trim();
+    if (!raw) return "";
+    const withoutExt = raw.replace(/\s*(?:ext\.?|extension|x)\s*\d+\s*$/i, "");
+    const hasPlus = /^\s*\+/.test(withoutExt);
+    let digits = withoutExt.replace(/\D/g, "");
+    if (!digits) return "";
+    if (!hasPlus && digits.startsWith("011") && digits.length > 11) digits = digits.slice(3);
+    else if (!hasPlus && digits.startsWith("00") && digits.length > 10) digits = digits.slice(2);
+    if (!hasPlus && digits.length === 10) digits = "1" + digits;
+    else if (!hasPlus && digits.length === 11 && digits.charAt(0) === "1") digits = digits;
+    else if (!hasPlus && (digits.length < 11 || digits.length > 15)) return "";
+    if (digits.length < 8 || digits.length > 15) return "";
+    return "+" + digits;
+  }
+
+  function phoneParts(values) {
+    const found = [];
+    const seen = new Set();
+    const add = (label, number) => {
+      const clean = String(number || "").replace(/\s+/g, " ").trim().replace(/[,;]+$/, "");
+      const digits = clean.replace(/\D/g, "");
+      if (label === "Ext") {
+        if (digits.length < 2 || digits.length > 8 || seen.has("ext:" + digits)) return;
+        seen.add("ext:" + digits);
+        found.push({ label: "Ext", number: digits });
+        return;
+      }
+      if (digits.length < 7) return;
+      const key = digits.slice(-10);
+      if (seen.has(key)) return;
+      seen.add(key);
+      found.push({ label: label, number: clean });
+    };
+    const labelFor = (token) => {
+      const text = String(token || "").toLowerCase().replace(/\./g, "");
+      if (text === "o" || text === "office" || text === "work" || text === "w") return "Office";
+      if (text === "m" || text === "mobile" || text === "cell" || text === "c") return "Mobile";
+      if (text === "h" || text === "home") return "Home";
+      if (text === "f" || text === "fax") return "Fax";
+      if (text === "x" || text === "ext" || text === "extension") return "Ext";
+      return "Phone";
+    };
+    [].concat(values || []).forEach((raw) => {
+      const text = String(raw || "").replace(/\s+/g, " ").trim();
+      if (!text) return;
+      if (/^ext\b/i.test(text)) {
+        add("Ext", text);
+        return;
+      }
+      const chunks = text.split(/(?=(?:^|\s)(?:office|work|mobile|cell|home|fax|[omhwfc])(?:\.|\s|:))/i).map((part) => part.trim()).filter(Boolean);
+      chunks.forEach((piece) => {
+        const labeled = piece.match(/^(office|work|mobile|cell|home|fax|[omhwfc])\.?\s*[:.]?\s*(.+)$/i);
+        const source = labeled ? labeled[2] : piece;
+        const kind = labeled ? labelFor(labeled[1]) : "Phone";
+        const nums = source.match(/(?:\+?1[\s.-]*)?(?:\(?\d{3}\)?[\s.-]*)\d{3}[\s.-]\d{4}/g);
+        if (nums && nums.length) nums.forEach((number) => add(kind, number));
+        else add(kind, source);
+      });
+    });
+    return found;
+  }
+
+  function section(text) {
+    const node = document.createElement("p");
+    node.className = "section";
+    node.textContent = text;
+    return node;
+  }
+
+  function initials(name) {
+    return String(name || "?").trim().split(/\s+/).slice(0, 2).map((part) => part.charAt(0).toUpperCase()).join("") || "?";
+  }
+
+  function randomVerifier(length) {
+    const bytes = new Uint8Array(length);
+    crypto.getRandomValues(bytes);
+    return base64url(bytes);
+  }
+
+  async function codeChallenge(verifier) {
+    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier));
+    return base64url(new Uint8Array(digest));
+  }
+
+  function base64url(bytes) {
+    let text = "";
+    bytes.forEach((byte) => { text += String.fromCharCode(byte); });
+    return btoa(text).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+  }
+
+  function decodeJwt(token) {
+    try {
+      const part = token.split(".")[1];
+      const json = atob(part.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((part.length + 3) % 4));
+      return JSON.parse(json);
+    } catch { return null; }
+  }
+
+  async function searchAll(token, query) {
+    const [people, departments, groups, units] = await Promise.all([
+      searchGraph(token, query).catch(() => []),
+      searchOrg(token, "department", query).catch(() => []),
+      searchOrg(token, "group", query).catch(() => []),
+      searchOrg(token, "ou", query).catch(() => []),
+    ]);
+    const seen = new Set(departments.map((hit) => hit.name.toLowerCase()));
+    people.forEach((person) => {
+      const name = person.department || "";
+      if (!name || seen.has(name.toLowerCase())) return;
+      seen.add(name.toLowerCase());
+      departments.push({ id: name, name: name, kind: "department", description: "From matching people" });
+    });
+    return { people: people, orgHits: departments.concat(groups, units) };
+  }
+
+  async function searchGraph(token, query) {
+    const safe = query.replace(/"/g, "").trim();
+    const digits = safe.replace(/\D/g, "");
+    const text = ["displayName", "givenName", "surname", "mail", "userPrincipalName"].map((field) => '"' + field + ":" + safe + '"').join(" OR ");
+    const org = ["department", "jobTitle", "officeLocation"].map((field) => '"' + field + ":" + safe + '"').join(" OR ");
+    const jobs = [fetchUsers(token, text), fetchUsers(token, org).catch(() => [])];
+    if (digits.length >= 3) {
+      const phoneSearch = '"mobilePhone:' + safe + '" OR "businessPhones:' + safe + '"' + (digits !== safe ? ' OR "mobilePhone:' + digits + '" OR "businessPhones:' + digits + '"' : "");
+      jobs.push(fetchUsers(token, phoneSearch).catch(() => []));
+      jobs.push(fetchPhones(token, safe).catch(() => []));
+      if (digits !== safe) jobs.push(fetchPhones(token, digits).catch(() => []));
+    }
+    const lists = await Promise.all(jobs);
+    const seen = new Set();
+    const people = [];
+    lists.forEach((list) => list.forEach((person) => {
+      if (!person || seen.has(person.id)) return;
+      seen.add(person.id);
+      people.push(person);
+    }));
+    return people.slice(0, 25);
+  }
+
+  async function fetchUsers(token, search) {
+    const select = "id,displayName,mail,businessPhones,mobilePhone,userPrincipalName,jobTitle,department,officeLocation";
+    const url = GRAPH + "/users?$count=true&$top=25&$orderby=displayName&$select=" + encodeURIComponent(select) + "&$search=" + encodeURIComponent(search);
+    const body = await graphGet(token, url);
+    return (body.value || []).map(userCard);
+  }
+
+  async function fetchPhones(token, value) {
+    const safe = String(value).replace(/'/g, "''");
+    const filter = "startswith(mobilePhone,'" + safe + "') or businessPhones/any(p:startswith(p,'" + safe + "'))";
+    const select = "id,displayName,mail,businessPhones,mobilePhone,userPrincipalName,jobTitle,department,officeLocation";
+    const url = GRAPH + "/users?$count=true&$top=25&$select=" + encodeURIComponent(select) + "&$filter=" + encodeURIComponent(filter);
+    const body = await graphGet(token, url);
+    return (body.value || []).map(userCard);
+  }
+
+  function emptyBook() {
+    return { defaultGroupId: "", groups: [] };
+  }
+
+  function makeGroup(name, kind, sourceId, people) {
+    return {
+      id: "g-" + Math.random().toString(36).slice(2, 10),
+      name: name,
+      kind: kind,
+      sourceId: sourceId || "",
+      note: "",
+      hidden: [],
+      extra: [],
+      edits: {},
+      people: (people || []).slice(0, MAX).map(slim),
+    };
+  }
+
+  function slim(person) {
+    return {
+      id: person.id,
+      displayName: person.displayName || "",
+      mail: person.mail || "",
+      userPrincipalName: person.userPrincipalName || person.mail || "",
+      title: person.title || "",
+      department: person.department || "",
+      office: person.office || "",
+      phones: person.phones || [],
+      note: person.note || "",
+    };
+  }
+
+  function applyEdits(group, person) {
+    const edit = group && group.edits && group.edits[person.id];
+    if (!edit) return person;
+    const phones = Array.isArray(edit.phones) ? edit.phones : (edit.phone ? [edit.phone].concat(person.phones || []).filter((value, index, list) => value && list.indexOf(value) === index) : (person.phones || []));
+    return Object.assign({}, person, {
+      displayName: edit.displayName || person.displayName,
+      phones: phones,
+      note: edit.note || person.note || "",
+    });
+  }
+
+  function readBook(upn) {
+    const own = loadBook(BOOK_PREFIX + (upn || "local"));
+    if (own) return own;
+    const pending = loadBook(PENDING_KEY);
+    if (pending) {
+      writeBook(upn, pending);
+      try { localStorage.removeItem(PENDING_KEY); } catch { /* ignore */ }
+      return pending;
+    }
+    if (upn) {
+      const local = loadBook(BOOK_PREFIX + "local");
+      if (local) {
+        writeBook(upn, local);
+        return local;
+      }
+    }
+    const old = readFavorites();
+    if (old.length) {
+      const group = makeGroup("Favorites", "manual", "", old);
+      const book = { defaultGroupId: group.id, groups: [group] };
+      writeBook(upn, book);
+      return book;
+    }
+    return emptyBook();
+  }
+
+  function loadBook(key) {
+    try {
+      const book = JSON.parse(localStorage.getItem(key) || "null");
+      if (book && Array.isArray(book.groups)) return book;
+    } catch { /* ignore */ }
+    return null;
+  }
+
+  function writeBook(upn, book) {
+    try { localStorage.setItem(BOOK_PREFIX + (upn || "local"), JSON.stringify(book)); } catch { /* ignore */ }
+  }
+
+  function writePending(book) {
+    try { localStorage.setItem(PENDING_KEY, JSON.stringify(book)); } catch { /* ignore */ }
+  }
+
+  const USER_SELECT = "id,displayName,mail,businessPhones,mobilePhone,userPrincipalName,jobTitle,department,officeLocation";
+
+  async function searchOrg(token, scope, query) {
+    const safe = query.replace(/"/g, "").trim();
+    if (scope === "department") {
+      const url = GRAPH + "/users?$count=true&$top=25&$select=department&$search=" + encodeURIComponent('"department:' + safe + '"');
+      const body = await graphGet(token, url);
+      const names = [];
+      (body.value || []).forEach((user) => {
+        const name = user.department || "";
+        if (name && names.indexOf(name) === -1) names.push(name);
+      });
+      return names.map((name) => ({ id: name, name: name, kind: "department", description: "Department" }));
+    }
+    const path = scope === "ou" ? "/directory/administrativeUnits" : "/groups";
+    const url = GRAPH + path + "?$count=true&$top=15&$select=id,displayName,description&$search=" + encodeURIComponent('"displayName:' + safe + '"');
+    const body = await graphGet(token, url);
+    return (body.value || []).map((item) => ({
+      id: item.id,
+      name: item.displayName || "Untitled",
+      kind: scope === "ou" ? "ou" : "group",
+      description: item.description || "",
+    }));
+  }
+
+  function firstOu(dn) {
+    const match = String(dn || "").match(/OU=([^,]+)/i);
+    return match ? match[1].replace(/\\,/g, ",").trim() : "";
+  }
+
+  async function membersOf(token, hit) {
+    if (hit.kind === "department") {
+      const filter = "department eq '" + String(hit.id).replace(/'/g, "''") + "'";
+      const url = GRAPH + "/users?$count=true&$top=" + MAX + "&$orderby=displayName&$select=" + USER_SELECT + "&$filter=" + encodeURIComponent(filter);
+      const body = await graphGet(token, url);
+      return (body.value || []).map(userCard);
+    }
+    const path = hit.kind === "ou"
+      ? "/directory/administrativeUnits/" + encodeURIComponent(hit.id) + "/members/microsoft.graph.user"
+      : "/groups/" + encodeURIComponent(hit.id) + "/members/microsoft.graph.user";
+    const url = GRAPH + path + "?$top=" + MAX + "&$select=" + USER_SELECT;
+    const body = await graphGet(token, url);
+    return (body.value || []).map(userCard);
+  }
+
+  function extensionNumbers(user) {
+    const found = [];
+    const pushExt = (value) => {
+      const text = String(value || "").trim();
+      if (!text || /[a-z@]/i.test(text)) return;
+      const digits = text.replace(/\D/g, "");
+      if (digits.length < 2 || digits.length > 8) return;
+      if (text.replace(/[^\d]/g, "") !== digits) return;
+      found.push("ext " + digits);
+    };
+    pushExt(user && user.ipPhone);
+    const attrs = (user && user.onPremisesExtensionAttributes) || {};
+    for (let i = 1; i <= 15; i += 1) pushExt(attrs["extensionAttribute" + i]);
+    return found;
+  }
+
+  function extraEmails(user, primary) {
+    const seen = new Set();
+    const list = [];
+    const add = (value) => {
+      const mail = String(value || "").trim();
+      const key = mail.toLowerCase();
+      if (!mail || mail.indexOf("@") === -1 || seen.has(key)) return;
+      if (primary && key === String(primary).toLowerCase()) return;
+      seen.add(key);
+      list.push(mail);
+    };
+    [].concat((user && user.otherMails) || []).forEach(add);
+    [].concat((user && user.proxyAddresses) || []).forEach((item) => {
+      const match = String(item || "").match(/^smtp:(.+)$/i);
+      if (match) add(match[1]);
+    });
+    return list;
+  }
+
+  async function readUserDetail(token, id) {
+    const select = "ipPhone,otherMails,proxyAddresses,onPremisesExtensionAttributes,mail";
+    const expanded = GRAPH + "/users/" + encodeURIComponent(id) + "?$select=" + select + "&$expand=" + encodeURIComponent("manager($select=id,displayName,mail,userPrincipalName)");
+    try {
+      return await graphGet(token, expanded);
+    } catch {
+      return graphGet(token, GRAPH + "/users/" + encodeURIComponent(id) + "?$select=" + select);
+    }
+  }
+
+  function userCard(user) {
+    return card(
+      user.id,
+      user.displayName,
+      user.mail || "",
+      user.jobTitle || "",
+      user.department || "",
+      user.officeLocation || "",
+      [].concat(user.businessPhones || [], user.mobilePhone || []).flatMap((value) => phoneParts(value).map((item) => item.number))
+    );
+  }
+
+  async function graphGet(token, url) {
+    const response = await fetch(url, { headers: { Authorization: "Bearer " + token, ConsistencyLevel: "eventual" } });
+    const body = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error((body.error && body.error.message) || "Directory lookup failed.");
+    return body;
+  }
+
+  function readFavorites() {
+    try {
+      const list = JSON.parse(localStorage.getItem(FAV_KEY) || "[]");
+      return Array.isArray(list) ? list.slice(0, MAX) : [];
+    } catch { return []; }
+  }
+
+  function writeFavorites(list) {
+    try { localStorage.setItem(FAV_KEY, JSON.stringify(list.slice(0, MAX))); } catch { /* ignore */ }
+  }
+
+  function readToken() {
+    return readStore(TOKEN_KEY);
+  }
+
+  function writeToken(token, upn, exp, refresh) {
+    if (!token) {
+      removeStore(TOKEN_KEY);
+      return;
+    }
+    const prior = readStore(TOKEN_KEY) || {};
+    writeStore(TOKEN_KEY, {
+      token: token,
+      upn: upn || "",
+      exp: exp || 0,
+      refresh: refresh || prior.refresh || "",
+    });
+  }
+
+  function readStore(key) {
+    try {
+      const local = JSON.parse(localStorage.getItem(key) || "null");
+      if (local && (local.token || local.refresh)) return local;
+    } catch { /* ignore */ }
+    try {
+      const session = JSON.parse(sessionStorage.getItem(key) || "null");
+      if (session && (session.token || session.refresh)) return session;
+    } catch { /* ignore */ }
+    return null;
+  }
+
+  function writeStore(key, value) {
+    const text = JSON.stringify(value);
+    try { localStorage.setItem(key, text); } catch { /* ignore */ }
+    try { sessionStorage.setItem(key, text); } catch { /* ignore */ }
+    idbSet(key, value);
+  }
+
+  function removeStore(key) {
+    try { localStorage.removeItem(key); } catch { /* ignore */ }
+    try { sessionStorage.removeItem(key); } catch { /* ignore */ }
+    idbSet(key, null);
+  }
+
+  function idbStore() {
+    return new Promise((resolve, reject) => {
+      const request = indexedDB.open("infinity-teams-directory", 1);
+      request.onupgradeneeded = () => request.result.createObjectStore("kv");
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+  }
+
+  function idbSet(key, value) {
+    idbStore().then((db) => {
+      const tx = db.transaction("kv", "readwrite");
+      const store = tx.objectStore("kv");
+      if (value) store.put(value, key);
+      else store.delete(key);
+    }).catch(() => {});
+  }
+
+  function idbGet(key) {
+    return idbStore().then((db) => new Promise((resolve) => {
+      const tx = db.transaction("kv", "readonly");
+      const request = tx.objectStore("kv").get(key);
+      request.onsuccess = () => resolve(request.result || null);
+      request.onerror = () => resolve(null);
+    })).catch(() => null);
+  }
+
+  async function refreshDirectoryToken(saved) {
+    const body = new URLSearchParams();
+    body.set("client_id", CLIENT_ID);
+    body.set("grant_type", "refresh_token");
+    body.set("refresh_token", saved.refresh);
+    body.set("scope", SCOPES.join(" "));
+    const response = await fetch(AUTHORITY + "/oauth2/v2.0/token", {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: body.toString(),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok || !data.access_token) throw new Error(data.error_description || data.error || "Sign-in could not be restored.");
+    return data;
+  }
+
+  function readPresence() {
+    try {
+      const saved = JSON.parse(localStorage.getItem(PRESENCE_KEY) || "null");
+      if (!saved || (!saved.token && !saved.refresh)) return null;
+      return saved;
+    } catch { return null; }
+  }
+
+  function writePresence(record) {
+    try {
+      if (!record || !record.token) localStorage.removeItem(PRESENCE_KEY);
+      else localStorage.setItem(PRESENCE_KEY, JSON.stringify(record));
+    } catch { /* ignore */ }
+  }
+
+  async function refreshPresenceToken(saved) {
+    const body = new URLSearchParams();
+    body.set("client_id", saved.clientId || CLIENT_ID);
+    body.set("grant_type", "refresh_token");
+    body.set("refresh_token", saved.refresh);
+    body.set("scope", PRESENCE_SCOPES.join(" "));
+    const response = await fetch(AUTHORITY + "/oauth2/v2.0/token", {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: body.toString(),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok || !data.access_token) throw new Error((data.error_description || data.error || "Presence token could not be refreshed."));
+    return data;
+  }
+
+  customElements.define("teams-directory", TeamsDirectory);
+})();
