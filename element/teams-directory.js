@@ -15,6 +15,28 @@
   const TOKEN_KEY = "infinity.teams-directory.graph.v1";
   const PRESENCE_KEY = "infinity.teams-directory.presence.v1";
   const PRESENCE_SCOPES = ["User.Read", "Presence.Read", "Presence.Read.All", "offline_access"];
+  const STARTUP = [];
+  let PREVIOUS_LOG = "";
+  try {
+    PREVIOUS_LOG = (sessionStorage.getItem("teams-directory-startup") || "").split("\n").slice(-80).join("\n");
+  } catch { /* ignore */ }
+  function startup(message) {
+    const line = new Date().toISOString() + " " + String(message || "");
+    STARTUP.push(line);
+    if (STARTUP.length > 200) STARTUP.shift();
+    try {
+      const body = [PREVIOUS_LOG, STARTUP.join("\n")].filter(Boolean).join("\n");
+      sessionStorage.setItem("teams-directory-startup", body.split("\n").slice(-200).join("\n"));
+    } catch { /* ignore */ }
+  }
+  startup("Script loaded");
+  window.addEventListener("error", (event) => {
+    startup("Error: " + (event && event.message ? event.message : "unknown") + (event && event.filename ? " at " + event.filename + ":" + event.lineno : ""));
+  });
+  window.addEventListener("unhandledrejection", (event) => {
+    const reason = event && event.reason;
+    startup("Unhandled: " + (reason && reason.stack ? reason.stack : (reason && reason.message) || reason || "unknown"));
+  });
 
   const DEMO = [
     card("avery-lang", "Avery Lang", "avery.lang@northline.example", "Director of Customer Care", "Care", "Portland", ["+15035550110"], "Available"),
@@ -34,10 +56,11 @@
     button { cursor: pointer; }
     .app { height: 100%; display: flex; flex-direction: column; background: #10141c; color: #e7ecf5; font-family: "Segoe UI", "Avenir Next", "Trebuchet MS", sans-serif; }
     .top { padding: 14px 16px 10px; border-bottom: 1px solid #313b52; background: #171d28; }
-    .settings { position: relative; flex: none; }
+    .title-row { display: flex; justify-content: flex-start; }
+    .settings { position: relative; flex: none; width: max-content; }
     .settings-btn { min-height: 36px; width: 36px; padding: 0; display: grid; place-items: center; }
     .settings-btn svg { display: block; }
-    .menu { position: absolute; right: 0; top: calc(100% + 6px); z-index: 6; min-width: 190px; background: #1c2433; border: 1px solid #313b52; border-radius: 10px; padding: 6px; display: grid; gap: 6px; }
+    .menu { position: absolute; left: 0; right: auto; top: calc(100% + 6px); z-index: 6; min-width: 190px; background: #1c2433; border: 1px solid #313b52; border-radius: 10px; padding: 6px; display: grid; gap: 6px; }
     .menu[hidden] { display: none; }
     .menu button { width: 100%; text-align: left; min-height: 36px; }
     button.danger { color: #ffb4ae; border-color: #6b3030; }
@@ -193,6 +216,7 @@
     }
 
     connectedCallback() {
+      startup("Element opened");
       this.preview = this.getAttribute("mode") === "preview";
       const fromInfinity = this.infinityStoreUrl();
       if (fromInfinity) this.storeUrl = fromInfinity;
@@ -273,6 +297,8 @@
                 <button type="button" data-signout hidden>Sign out</button>
                 <button type="button" data-export>Download config</button>
                 <button type="button" data-import>Restore config</button>
+                <button type="button" data-log-download>Download startup log</button>
+                <button type="button" data-log-email>Email startup log</button>
               </div>
             </div>
           </div>
@@ -395,6 +421,7 @@
         favTitle: app.querySelector("[data-fav-title]"),
         favGroups: app.querySelector("[data-fav-groups]"),
         exportPanel: app.querySelector("[data-export-panel]"),
+        exportHelp: app.querySelector("[data-export-help]"),
         settings: app.querySelector("[data-settings]"),
         settingsMenu: app.querySelector("[data-settings-menu]"),
         deleteGroup: app.querySelector("[data-delete]"),
@@ -435,6 +462,8 @@
       app.querySelector("[data-export-copy]").addEventListener("click", () => this.copyConfig());
       app.querySelector("[data-export-close]").addEventListener("click", () => { this.ui.exportPanel.hidden = true; });
       app.querySelector("[data-import]").addEventListener("click", () => { closeSettings(); app.querySelector("[data-import-file]").click(); });
+      app.querySelector("[data-log-download]").addEventListener("click", () => { closeSettings(); this.downloadStartupLog(); });
+      app.querySelector("[data-log-email]").addEventListener("click", () => { closeSettings(); this.emailStartupLog(); });
       app.querySelector("[data-import-file]").addEventListener("change", (event) => {
         const file = event.target.files && event.target.files[0];
         event.target.value = "";
@@ -541,6 +570,7 @@
       this.ui.signIn.disabled = true;
       try {
         this.setStatus("Opening Microsoft sign-in…", false);
+        startup("Sign-in opened");
         if (this.oauth) this.oauth.cancel();
         const verifier = randomVerifier(64);
         const challenge = await codeChallenge(verifier);
@@ -2033,8 +2063,56 @@
       }, null, 2);
     }
 
+    startupText() {
+      const head = [
+        "Teams Directory startup log",
+        "Page: " + location.href,
+        "Browser: " + navigator.userAgent,
+        "Signed in as: " + (this.upn || "not signed in"),
+      ];
+      return head.concat(PREVIOUS_LOG ? ["", "Earlier:", PREVIOUS_LOG, "", "This session:"] : []).concat(STARTUP).join("\n");
+    }
+
+    async downloadStartupLog() {
+      const text = this.startupText();
+      const name = "teams-directory-startup-log.txt";
+      if (window.showSaveFilePicker) {
+        try {
+          const handle = await window.showSaveFilePicker({
+            suggestedName: name,
+            types: [{ description: "Text", accept: { "text/plain": [".txt"] } }],
+          });
+          const writable = await handle.createWritable();
+          await writable.write(text);
+          await writable.close();
+          this.toast("Saved " + (handle.name || name) + ".");
+          return;
+        } catch (error) {
+          if (error && error.name === "AbortError") return;
+        }
+      }
+      this.configText = text;
+      this.ui.exportHelp.textContent = "Choose a folder, or copy the log and paste it into a text file named " + name + ".";
+      this.ui.exportPanel.hidden = false;
+      this.showConfigText(text);
+      this.toast("No file was saved. Choose a folder, or copy the log.");
+    }
+
+    emailStartupLog() {
+      const text = this.startupText();
+      const limit = 1500;
+      const body = text.length > limit ? text.slice(-limit) + "\n\nThe log was cut to fit an email. Download the startup log and attach that file if they need the whole thing." : text;
+      const link = document.createElement("a");
+      link.href = "mailto:?subject=" + encodeURIComponent("Teams Directory startup log") + "&body=" + encodeURIComponent(body);
+      link.style.display = "none";
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+    }
+
     async downloadConfig() {
       this.configText = this.configPayload();
+      if (this.ui.exportHelp) this.ui.exportHelp.textContent = "The automatic download did not leave a file you can open. Choose a folder, or copy the config and paste it into a text file named teams-directory-config.json.";
       const result = await this.writeConfigFile(this.configText);
       if (result === true) return;
       this.ui.exportPanel.hidden = false;
@@ -2523,6 +2601,7 @@
     }
 
     setStatus(text, ok) {
+      startup((ok ? "OK: " : "Notice: ") + text);
       if (!this.ui || !this.ui.status) return;
       this.ui.status.textContent = text;
       this.ui.status.dataset.state = ok ? "ok" : "pending";
