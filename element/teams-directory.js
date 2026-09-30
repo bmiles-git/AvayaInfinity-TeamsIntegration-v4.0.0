@@ -110,6 +110,9 @@
     .toast { margin: 0 16px 12px; background: #232b3d; border: 1px solid #313b52; border-radius: 10px; padding: 8px 12px; color: #e7ecf5; }
     .toast[hidden] { display: none; }
     .filters { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+    .call-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 10px; }
+    .call-bar[hidden] { display: none; }
+    .call-bar span { color: #c5d0e0; font-size: 13px; }
     .call-from { display: none; gap: 8px; align-items: center; margin-top: 10px; }
     .call-from.open { display: flex; flex-wrap: wrap; }
     .call-from span { color: #93a0b8; font-size: 12px; }
@@ -319,7 +322,25 @@
             <select data-interaction aria-label="Interaction"></select>
             <button type="button" class="primary" data-call-go>Continue</button>
           </div>
-          <p class="status" data-status></p>
+          <div class="call-bar" data-call-bar hidden>
+            <span data-call-label>This call</span>
+            <button type="button" data-end-call>End call</button>
+            <button type="button" class="primary" data-wrap>Wrap up</button>
+          </div>
+          <div class="gate" data-wrap-panel hidden>
+            <h3>Wrap up this call</h3>
+            <label>Disposition
+              <select data-disposition aria-label="Disposition"></select>
+              <input data-disposition-text aria-label="Disposition code" placeholder="Disposition code, if this queue requires one" />
+            </label>
+            <label>Notes
+              <input data-wrap-notes aria-label="Wrap-up notes" placeholder="Optional" />
+            </label>
+            <div class="row">
+              <button type="button" class="primary" data-wrap-finish>Finish wrap-up</button>
+              <button type="button" data-wrap-cancel>Cancel</button>
+            </div>
+          </div>
           <div class="gate" data-fav hidden>
             <h3 data-fav-title>Add to a group</h3>
             <div class="row" data-fav-groups></div>
@@ -373,6 +394,12 @@
         deleteGroup: app.querySelector("[data-delete]"),
         callFrom: app.querySelector("[data-call-from]"),
         callGo: app.querySelector("[data-call-go]"),
+        callBar: app.querySelector("[data-call-bar]"),
+        callLabel: app.querySelector("[data-call-label]"),
+        wrapPanel: app.querySelector("[data-wrap-panel]"),
+        disposition: app.querySelector("[data-disposition]"),
+        dispositionText: app.querySelector("[data-disposition-text]"),
+        wrapNotes: app.querySelector("[data-wrap-notes]"),
       };
       this.ui.groups.addEventListener("change", () => this.selectGroup(this.ui.groups.value));
       this.ui.groupName.addEventListener("input", () => this.paintGroupSave());
@@ -484,6 +511,10 @@
         this.ui.callFrom.classList.remove("open");
         run();
       });
+      app.querySelector("[data-end-call]").addEventListener("click", () => this.endCall());
+      app.querySelector("[data-wrap]").addEventListener("click", () => { this.ui.wrapPanel.hidden = false; });
+      app.querySelector("[data-wrap-cancel]").addEventListener("click", () => { this.ui.wrapPanel.hidden = true; });
+      app.querySelector("[data-wrap-finish]").addEventListener("click", () => this.finishWrap());
       this.fillContext();
       this.fillGroups();
     }
@@ -1154,14 +1185,17 @@
         label: interactionLabel(item),
         queueId: (item.queue && (item.queue.queueId || item.queue.id)) || "",
         commType: item.commType || "",
+        codes: dispositionCodes(item),
       }));
       if (!this.interactionPinned) {
         const active = this.interactions[0];
         this.interactionId = active ? active.id : "";
         if (active && active.queueId) this.queueId = active.queueId;
       } else if (this.interactionId && !this.interactions.some((item) => item.id === this.interactionId)) {
-        this.interactionId = "";
-        this.interactionPinned = false;
+        if (this.wrapping !== this.interactionId) {
+          this.interactionId = "";
+          this.interactionPinned = false;
+        }
       }
       if (!this.queuePinned || !this.queues.some((queue) => queue.id === this.queueId)) {
         const preferred = this.queues.find((queue) => queue.loggedIn) || this.queues[0];
@@ -1233,6 +1267,82 @@
       });
       queue.value = this.queues.some((item) => item.id === this.queueId) ? this.queueId : "";
       interaction.value = this.interactions.some((item) => item.id === this.interactionId) ? this.interactionId : "";
+      this.paintCallBar();
+    }
+
+    paintCallBar() {
+      if (!this.ui || !this.ui.callBar) return;
+      const id = this.wrapping || this.interactionId;
+      const live = this.interactions.find((item) => item.id === id);
+      this.ui.callBar.hidden = !id;
+      this.ui.callLabel.textContent = live ? live.label : "This call";
+      const codes = (live && live.codes) || [];
+      const select = this.ui.disposition;
+      const previous = select.value;
+      select.replaceChildren();
+      const blank = document.createElement("option");
+      blank.value = "";
+      blank.textContent = codes.length ? "No disposition" : "No list from this queue";
+      select.appendChild(blank);
+      codes.forEach((code) => {
+        const option = document.createElement("option");
+        option.value = code;
+        option.textContent = code;
+        select.appendChild(option);
+      });
+      if (codes.indexOf(previous) >= 0) select.value = previous;
+      select.hidden = !codes.length;
+      this.ui.dispositionText.hidden = !!codes.length;
+    }
+
+    async endCall() {
+      const id = this.interactionId || this.wrapping;
+      if (!id) return;
+      if (!window.confirm("End this call?")) return;
+      try {
+        await infinityRequest("endInteraction", { interactionId: id });
+        this.wrapping = id;
+        this.interactionPinned = true;
+        this.ui.wrapPanel.hidden = false;
+        this.toast("Call ended. Finish the wrap-up here.");
+        await this.loadContext();
+        this.paintCallBar();
+      } catch (error) {
+        this.toast(error.message || "Could not end the call.");
+      }
+    }
+
+    async finishWrap() {
+      const id = this.wrapping || this.interactionId;
+      if (!id) {
+        this.toast("There is no call to wrap up.");
+        return;
+      }
+      const listed = (this.ui.disposition.value || "").trim();
+      const typed = (this.ui.dispositionText.value || "").trim();
+      const dispositionCode = listed || typed;
+      const notes = (this.ui.wrapNotes.value || "").trim();
+      try {
+        try { await infinityRequest("endInteraction", { interactionId: id }); } catch { /* already ended */ }
+        const params = { interactionId: id };
+        if (dispositionCode) params.dispositionCode = dispositionCode;
+        if (notes) params.notes = notes;
+        await infinityRequest("wrapUpInteraction", params);
+        this.wrapping = "";
+        if (this.interactionId === id) {
+          this.interactionId = "";
+          this.interactionPinned = false;
+        }
+        this.ui.wrapPanel.hidden = true;
+        this.ui.wrapNotes.value = "";
+        this.ui.dispositionText.value = "";
+        this.toast("Call wrapped up.");
+        await this.loadContext();
+        this.paintCallBar();
+      } catch (error) {
+        this.wrapping = id;
+        this.toast(error.message || "Wrap-up was refused. Enter the disposition this queue uses, then finish again.");
+      }
     }
 
     schedulePresence() {
@@ -2352,6 +2462,29 @@
   function presenceLabel(person) {
     if (!person || !person.availability) return "Presence unknown";
     return person.activity && person.activity !== person.availability ? person.availability + " · " + person.activity : person.availability;
+  }
+
+  function dispositionCodes(item) {
+    const found = [];
+    const add = (value) => {
+      if (!value) return;
+      if (Array.isArray(value)) {
+        value.forEach(add);
+        return;
+      }
+      if (typeof value === "string") {
+        const text = value.trim();
+        if (text) found.push(text);
+        return;
+      }
+      const label = value.name || value.label || value.code || value.dispositionCode || value.result;
+      if (label) found.push(String(label));
+    };
+    add(item.dispositionCodes);
+    add(item.resultCodes);
+    add(item.wrapUpCodes);
+    add(item.queue && (item.queue.dispositionCodes || item.queue.results || item.queue.resultCodes));
+    return Array.from(new Set(found)).slice(0, 40);
   }
 
   function interactionLabel(item) {
