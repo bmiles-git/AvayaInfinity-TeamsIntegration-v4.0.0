@@ -356,8 +356,9 @@
           </div>
           <div class="call-bar" data-call-bar hidden>
             <span data-call-label>This call</span>
+            <button type="button" class="primary" data-complete>Complete conference</button>
             <button type="button" data-end-call>End call</button>
-            <button type="button" class="primary" data-wrap>Wrap up</button>
+            <button type="button" data-wrap>Wrap up</button>
           </div>
           <div class="call-notes" data-call-notes hidden>
             <label>Call notes
@@ -553,6 +554,7 @@
         run();
       });
       app.querySelector("[data-end-call]").addEventListener("click", () => this.endCall());
+      app.querySelector("[data-complete]").addEventListener("click", () => this.conference());
       app.querySelector("[data-wrap]").addEventListener("click", () => { this.ui.wrapPanel.hidden = false; });
       app.querySelector("[data-wrap-cancel]").addEventListener("click", () => { this.ui.wrapPanel.hidden = true; });
       app.querySelector("[data-wrap-finish]").addEventListener("click", () => this.finishWrap());
@@ -1705,8 +1707,10 @@
           : { interactionId: this.interactionId, transferTo: mail });
         if (!quiet) {
           this.noteAction("Consulted " + (person.displayName || "contact") + (phone ? " at " + phone : ""));
-          this.toast("Consulting " + (phone || person.displayName) + ". Choose Conference to join them.");
+          this.toast("Consulting " + (phone || person.displayName) + ". When they answer, click Complete conference.");
         }
+        this.consulting = true;
+        this.paintCallBar();
         return true;
       } catch (error) {
         this.toast(error.message || "Consult failed.");
@@ -1715,32 +1719,27 @@
     }
 
     async conferenceWith(person, chosen) {
-      const key = person.id + "|" + String(chosen || "");
-      if (this.pendingConference === key) return this.conference();
       const started = await this.consult(person, chosen, true);
-      if (!started || !this.interactionId) return;
-      try {
-        await infinityRequest("completeConference", { interactionId: this.interactionId });
-        this.pendingConference = "";
-        this.noteAction("Conferenced " + (person.displayName || "contact"));
-        this.toast(person.displayName + " was added to the call.");
-      } catch (error) {
-        this.pendingConference = key;
-        this.toast("Consulting " + person.displayName + ". When they answer, choose Conference again to join them.");
-      }
+      if (!started) return;
+      this.consulting = true;
+      this.paintCallBar();
+      this.toast("Consulting " + (person.displayName || "them") + ". When they answer, click Complete conference.");
     }
 
     async conference() {
       if (!await this.useLiveCall()) {
-        this.askCallFrom("interaction", "Conference", () => this.conference());
+        this.askCallFrom("interaction", "Complete conference", () => this.conference());
         return;
       }
       try {
         await infinityRequest("completeConference", { interactionId: this.interactionId });
+        this.consulting = false;
         this.pendingConference = "";
-        this.toast("Conference started.");
+        this.noteAction("Completed the conference");
+        this.toast("Conference completed.");
+        this.paintCallBar();
       } catch (error) {
-        this.toast(error.message || "Conference failed.");
+        this.toast(error.message || "Could not complete the conference. They may still need to answer.");
       }
     }
 
@@ -1855,6 +1854,17 @@
       addAction("Email", mailItems, (mail) => this.email(Object.assign({}, person, { mail: mail })));
       addAction("Meeting", mailItems, (mail) => this.openTeams(Object.assign({}, person, { mail: mail }), "meeting"));
       addAction("Conference", phoneItems.concat(mailItems), (item) => this.conferenceWith(person, item.number || item));
+      const complete = document.createElement("button");
+      complete.type = "button";
+      const completeName = document.createElement("span");
+      completeName.className = "act";
+      completeName.textContent = "Complete conference";
+      complete.appendChild(completeName);
+      complete.addEventListener("click", () => {
+        this.closeActionMenu();
+        this.conference();
+      });
+      menu.appendChild(complete);
       addAction("Copy", phoneItems.map((item) => ({ label: item.label, value: item.value.number })).concat(mailItems), (text) => this.copyText(text));
       if (!menu.children.length) {
         const note = document.createElement("button");
