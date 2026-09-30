@@ -62,7 +62,10 @@
     .scroll { flex: 1; overflow: auto; padding: 12px 16px 20px; }
     .section { margin: 0; color: #93a0b8; font-size: 12px; letter-spacing: 0; text-transform: none; font-weight: 400; }
     .section-row { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; }
-    .section-delete { min-height: 22px; padding: 0 8px; font-size: 12px; line-height: 1; color: #ffb4ae; border-color: #6b3030; }
+    .action-menu { position: fixed; z-index: 30; min-width: 200px; max-width: 280px; background: #1c2433; border: 1px solid #313b52; border-radius: 10px; padding: 6px; display: grid; gap: 2px; }
+    .action-menu button { min-height: 32px; width: 100%; text-align: left; font-size: 13px; }
+    .action-menu button.choice { color: #d5deea; padding-left: 18px; }
+    .action-menu[hidden] { display: none; }
     .card { padding: 8px 10px; margin-bottom: 6px; background: #171d28; border: 1px solid #313b52; border-radius: 10px; }
     .card.compact { cursor: pointer; }
     .card.compact:hover { border-color: #5a5a5a; }
@@ -244,6 +247,7 @@
       clearInterval(this.contextTimer);
       clearInterval(this.presencePoll);
       clearTimeout(this.presenceTimer);
+      this.closeActionMenu();
       if (this.cardObserver) this.cardObserver.disconnect();
       window.removeEventListener("beforeunload", this.onLeave);
     }
@@ -801,6 +805,7 @@
       row.className = "card compact";
       row.dataset.person = person.id;
       row.addEventListener("mouseenter", () => this.refreshPresence(person.id));
+      row.addEventListener("contextmenu", (event) => this.openActionMenu(person, event));
       row.addEventListener("click", (event) => {
         if (event.target.closest("button, input, textarea, a, select")) return;
         this.openContact(person);
@@ -854,6 +859,7 @@
       this.draft = draft;
       const row = document.createElement("article");
       row.className = "card";
+      row.addEventListener("contextmenu", (event) => this.openActionMenu(person, event));
       const back = document.createElement("button");
       back.type = "button";
       back.className = "back";
@@ -1400,13 +1406,15 @@
       }
     }
 
-    async transfer(person) {
+    async transfer(person, chosen) {
       if (!this.interactionId) {
-        this.askCallFrom("interaction", "Transfer", () => this.transfer(person));
+        this.askCallFrom("interaction", "Transfer", () => this.transfer(person, chosen));
         return;
       }
-      const raw = String(person.dial || (person.phones && person.phones[0]) || person.mail || person.userPrincipalName || "").trim();
-      const target = isPhone(raw) ? toE164(raw) : raw;
+      const raw = String(chosen || person.dial || (person.phones && person.phones[0]) || person.mail || person.userPrincipalName || "").trim();
+      const digits = raw.replace(/\D/g, "");
+      const extension = digits.length >= 2 && digits.length <= 6 && raw.replace(/[^\d]/g, "") === digits;
+      const target = extension ? digits : (isPhone(raw) ? toE164(raw) : raw);
       if (!target) {
         this.toast(isPhone(raw) ? "Add an area code. Infinity dials that number as E.164." : "This contact has no number or email to transfer to.");
         return;
@@ -1424,15 +1432,18 @@
       }
     }
 
-    async consult(person) {
+    async consult(person, chosen) {
       if (!this.interactionId) {
-        this.askCallFrom("interaction", "Consult", () => this.consult(person));
+        this.askCallFrom("interaction", "Consult", () => this.consult(person, chosen));
         return;
       }
-      const typed = String(person.dial || (person.phones && person.phones[0]) || "").trim();
-      const phone = toE164(typed);
-      const mail = person.mail || person.userPrincipalName || "";
-      if (typed && !phone) {
+      const typed = String(chosen || person.dial || (person.phones && person.phones[0]) || "").trim();
+      const email = typed.indexOf("@") >= 0 ? typed : "";
+      const digits = typed.replace(/\D/g, "");
+      const extension = !email && digits.length >= 2 && digits.length <= 6 && typed.replace(/[^\d]/g, "") === digits;
+      const phone = email ? "" : (extension ? digits : toE164(typed));
+      const mail = email || person.mail || person.userPrincipalName || "";
+      if (typed && !email && !phone) {
         this.toast("Add an area code. Infinity dials that number as E.164.");
         return;
       }
@@ -1494,6 +1505,107 @@
       this.ui.callGo.textContent = label;
       this.ui.callFrom.classList.add("open");
       this.toast(needs === "queue" ? "Choose the queue to call from, then continue." : "Choose the interaction, then continue.");
+    }
+
+    contactChoices(person) {
+      const shared = (this.shared[person.id] && this.shared[person.id].phones) || [];
+      const phones = phoneParts([].concat(person.phones || [], shared));
+      const emails = [];
+      const seen = new Set();
+      [person.mail, person.userPrincipalName].concat(person.emails || []).forEach((mail) => {
+        const value = String(mail || "").trim();
+        const key = value.toLowerCase();
+        if (!value || value.indexOf("@") < 0 || seen.has(key)) return;
+        seen.add(key);
+        emails.push(value);
+      });
+      return { phones: phones, emails: emails };
+    }
+
+    openActionMenu(person, event) {
+      if (event.target.closest("input, textarea")) return;
+      event.preventDefault();
+      event.stopPropagation();
+      this.closeActionMenu();
+      const choices = this.contactChoices(person);
+      const menu = document.createElement("div");
+      menu.className = "action-menu";
+      menu.dataset.actionMenu = "1";
+      const addAction = (label, items, run) => {
+        if (!items.length) return;
+        if (items.length === 1) {
+          const button = document.createElement("button");
+          button.type = "button";
+          button.textContent = label + " · " + items[0].label;
+          button.addEventListener("click", () => {
+            this.closeActionMenu();
+            run(items[0].value);
+          });
+          menu.appendChild(button);
+          return;
+        }
+        const button = document.createElement("button");
+        button.type = "button";
+        button.textContent = label;
+        const list = document.createElement("div");
+        list.hidden = true;
+        items.forEach((item) => {
+          const choice = document.createElement("button");
+          choice.type = "button";
+          choice.className = "choice";
+          choice.textContent = item.label;
+          choice.addEventListener("click", () => {
+            this.closeActionMenu();
+            run(item.value);
+          });
+          list.appendChild(choice);
+        });
+        button.addEventListener("click", () => { list.hidden = !list.hidden; });
+        menu.append(button, list);
+      };
+      const phoneItems = choices.phones.map((phone) => ({ label: phone.label + " " + phone.number, value: phone }));
+      const mailItems = choices.emails.map((mail) => ({ label: mail, value: mail }));
+      addAction("Call", phoneItems, (phone) => this.placeCall(person, phone.number, phone.label === "Ext"));
+      addAction("Transfer", phoneItems.concat(mailItems), (item) => this.transfer(person, item.number || item));
+      addAction("Consult", phoneItems.concat(mailItems), (item) => this.consult(person, item.number || item));
+      addAction("Chat", mailItems, (mail) => this.openTeams(Object.assign({}, person, { mail: mail }), "chat"));
+      addAction("Email", mailItems, (mail) => this.email(Object.assign({}, person, { mail: mail })));
+      addAction("Meeting", mailItems, (mail) => this.openTeams(Object.assign({}, person, { mail: mail }), "meeting"));
+      const conference = document.createElement("button");
+      conference.type = "button";
+      conference.textContent = "Conference";
+      conference.addEventListener("click", () => {
+        this.closeActionMenu();
+        this.conference();
+      });
+      menu.appendChild(conference);
+      if (menu.children.length === 1 && !choices.phones.length && !choices.emails.length) {
+        const note = document.createElement("button");
+        note.type = "button";
+        note.disabled = true;
+        note.textContent = "No number or email";
+        menu.prepend(note);
+      }
+      this.shadowRoot.appendChild(menu);
+      const width = 240;
+      const left = Math.max(8, Math.min(event.clientX, window.innerWidth - width - 8));
+      const top = Math.max(8, Math.min(event.clientY, window.innerHeight - 40));
+      menu.style.left = left + "px";
+      menu.style.top = top + "px";
+      this.actionMenu = menu;
+      const closer = (click) => {
+        if (click.target && click.target.closest && click.target.closest("[data-action-menu]")) return;
+        this.closeActionMenu();
+      };
+      this.actionCloser = closer;
+      setTimeout(() => this.shadowRoot.addEventListener("click", closer), 0);
+    }
+
+    closeActionMenu() {
+      if (this.actionMenu) this.actionMenu.remove();
+      this.actionMenu = null;
+      if (this.actionCloser) this.shadowRoot.removeEventListener("click", this.actionCloser);
+      this.actionCloser = null;
     }
 
     groupHeading(group) {
