@@ -276,6 +276,10 @@
       } else {
         this.loadContext();
         this.contextTimer = setInterval(() => this.loadContext(), 20000);
+        this.callStateTimer = setInterval(() => {
+          if (!this.interactionId || this.needsWrap) return;
+          this.readLiveCall(this.interactionId).then(() => this.paintCallBar());
+        }, 5000);
         this.presencePoll = setInterval(() => this.refreshPresence(), 15000);
       }
     }
@@ -283,6 +287,7 @@
     disconnectedCallback() {
       if (this.oauth) this.oauth.cancel();
       clearInterval(this.contextTimer);
+      clearInterval(this.callStateTimer);
       clearInterval(this.presencePoll);
       clearTimeout(this.presenceTimer);
       this.closeActionMenu();
@@ -368,7 +373,7 @@
             <button type="button" data-cancel-consult hidden>Cancel consult</button>
             <button type="button" class="primary" data-complete hidden>Complete conference</button>
             <button type="button" data-end-call>End call</button>
-            <button type="button" data-wrap>Wrap up</button>
+            <button type="button" class="primary" data-wrap hidden>Wrap up</button>
           </div>
           <div class="dialpad" data-dialpad hidden></div>
           <div class="call-notes" data-call-notes hidden>
@@ -451,6 +456,9 @@
         hold: app.querySelector("[data-hold]"),
         mute: app.querySelector("[data-mute]"),
         dialpad: app.querySelector("[data-dialpad]"),
+        dialpadToggle: app.querySelector("[data-dialpad-toggle]"),
+        endCall: app.querySelector("[data-end-call]"),
+        wrap: app.querySelector("[data-wrap]"),
         wrapPanel: app.querySelector("[data-wrap-panel]"),
         wrapActions: app.querySelector("[data-wrap-actions]"),
         disposition: app.querySelector("[data-disposition]"),
@@ -1275,6 +1283,7 @@
         codes: dispositionCodes(item),
         notes: String((item.details && item.details.notes) || item.notes || ""),
         phone: String((item.sourceDetails && (item.sourceDetails.phoneNumber || item.sourceDetails.phone)) || (item.customer && item.customer.phone) || ""),
+        status: String(item.status || item.interactionStatus || "").toLowerCase(),
       }));
       if (!this.interactionPinned) {
         const active = this.interactions[0];
@@ -1291,8 +1300,20 @@
         if (!this.interactionId || !this.queues.some((queue) => queue.id === this.queueId)) this.queueId = preferred ? preferred.id : "";
         this.queuePinned = false;
       }
-      if (this.interactionId) await this.readLiveCall(this.interactionId);
+      if (this.interactionId) {
+        const listed = this.interactions.find((item) => item.id === this.interactionId);
+        if (listed && callEnded(listed.status)) this.markWrap();
+        await this.readLiveCall(this.interactionId);
+      }
       this.fillContext();
+    }
+
+    markWrap() {
+      if (!this.needsWrap) this.needsWrap = true;
+      if (!this.wrapping) this.wrapping = this.interactionId;
+      this.holding = false;
+      this.consulting = false;
+      this.muted = false;
     }
 
     async readLiveCall(id) {
@@ -1300,7 +1321,8 @@
       if (!data || typeof data !== "object") return;
       const status = String(data.status || data.interactionStatus || (data.details && data.details.status) || "").toLowerCase();
       if (/hold/.test(status)) this.holding = true;
-      else if (/connect|talk|active|established/.test(status)) this.holding = false;
+      else if (/connect|talk|active|established/.test(status) && !/disconnect/.test(status)) this.holding = false;
+      if (callEnded(status)) this.markWrap();
       if (typeof data.muted === "boolean") this.muted = data.muted;
       else if (typeof data.isMuted === "boolean") this.muted = data.isMuted;
       const consult = String(data.consultStatus || (data.consult && (data.consult.status || data.consult)) || "");
@@ -1382,7 +1404,20 @@
       const live = this.interactions.find((item) => item.id === id);
       this.ui.callBar.hidden = !id;
       if (this.ui.callNotes) this.ui.callNotes.hidden = !id;
-      this.ui.callLabel.textContent = live ? live.label : "This call";
+      this.ui.callLabel.textContent = this.needsWrap ? "Call ended. Wrap it up." : (live ? live.label : "This call");
+      const ended = !!this.needsWrap;
+      if (this.ui.wrap) this.ui.wrap.hidden = !ended;
+      if (this.ui.endCall) this.ui.endCall.hidden = ended;
+      if (this.ui.hold) this.ui.hold.hidden = ended;
+      if (this.ui.mute) this.ui.mute.hidden = ended;
+      if (this.ui.dialpadToggle) this.ui.dialpadToggle.hidden = ended;
+      if (ended && this.ui.dialpad) this.ui.dialpad.hidden = true;
+      if (ended && this.ui.wrapPanel && !this.wrapPrompted) {
+        this.wrapPrompted = true;
+        this.ui.wrapPanel.hidden = false;
+        this.toast("Call ended. Wrap it up.");
+      }
+      if (!ended) this.wrapPrompted = false;
       if (this.ui.complete) this.ui.complete.hidden = !this.consulting;
       if (this.ui.completeTransfer) this.ui.completeTransfer.hidden = !this.consulting;
       if (this.ui.cancelConsult) this.ui.cancelConsult.hidden = !this.consulting;
@@ -1462,6 +1497,8 @@
       try {
         await infinityRequest("endInteraction", { interactionId: id });
         this.wrapping = id;
+        this.needsWrap = true;
+        this.wrapPrompted = true;
         this.interactionPinned = true;
         this.noteAction("Ended the call");
         this.ui.wrapPanel.hidden = false;
@@ -1539,6 +1576,8 @@
         this.consulting = false;
         this.holding = false;
         this.muted = false;
+        this.needsWrap = false;
+        this.wrapPrompted = false;
         if (this.interactionId === id) {
           this.interactionId = "";
           this.interactionPinned = false;
@@ -1772,6 +1811,8 @@
         this.consulting = false;
         this.holding = false;
         this.muted = false;
+        this.needsWrap = false;
+        this.wrapPrompted = false;
         this.lastDialed = number;
         this.noteAction("Called " + (person.displayName || "contact") + " at " + number);
         this.toast("Calling " + number + ". Right-click the next person to transfer or conference this call.");
@@ -2864,6 +2905,13 @@
   function presenceLabel(person) {
     if (!person || !person.availability) return "Presence unknown";
     return person.activity && person.activity !== person.availability ? person.availability + " · " + person.activity : person.availability;
+  }
+
+  function callEnded(status) {
+    const text = String(status || "").toLowerCase();
+    if (!text) return false;
+    if (/connect|talk|active|establish|hold|alert|ring|consult/.test(text) && !/disconnect/.test(text)) return false;
+    return /wrap|ended|disconnect|complete|after|acw|idle|finished/.test(text);
   }
 
   function queueAllows(config, names) {
