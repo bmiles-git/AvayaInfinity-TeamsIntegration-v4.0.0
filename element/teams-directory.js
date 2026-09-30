@@ -15,7 +15,7 @@
   const TOKEN_KEY = "infinity.teams-directory.graph.v1";
   const PRESENCE_KEY = "infinity.teams-directory.presence.v1";
   const PRESENCE_SCOPES = ["User.Read", "Presence.Read", "Presence.Read.All", "offline_access"];
-  const BUILD = "v63";
+  const BUILD = "v64";
   const STARTUP = [];
   let PREVIOUS_LOG = "";
   try {
@@ -1644,8 +1644,8 @@
       if (!ended) this.wrapPrompted = false;
       const consultReady = this.consultStep === "connected";
       const consultLive = consultReady || this.consultStep === "ringing";
-      if (this.ui.complete) this.ui.complete.hidden = !consultReady;
-      if (this.ui.completeTransfer) this.ui.completeTransfer.hidden = !consultReady;
+      if (this.ui.complete) this.ui.complete.hidden = !consultLive;
+      if (this.ui.completeTransfer) this.ui.completeTransfer.hidden = !consultLive;
       if (this.ui.cancelConsult) this.ui.cancelConsult.hidden = !consultLive;
       if (this.ui.hold) this.ui.hold.textContent = this.holding ? "Resume" : "Hold";
       if (this.ui.mute) this.ui.mute.textContent = this.muted ? "Unmute" : "Mute";
@@ -2075,31 +2075,9 @@
     }
 
     async transfer(person, chosen) {
-      if (!await this.useLiveCall()) {
-        this.askCallFrom("interaction", "Transfer", () => this.transfer(person, chosen));
-        return;
-      }
-      const raw = String(chosen || person.dial || (person.phones && person.phones[0]) || person.mail || person.userPrincipalName || "").trim();
-      const digits = raw.replace(/\D/g, "");
-      const extension = digits.length >= 2 && digits.length <= 6 && raw.replace(/[^\d]/g, "") === digits;
-      const target = extension ? digits : (isPhone(raw) ? toE164(raw) : raw);
-      if (!target) {
-        this.toast(isPhone(raw) ? "Add an area code. Infinity dials that number as E.164." : "This contact has no number or email to transfer to.");
-        return;
-      }
-      try {
-        await infinityRequest("transferInteraction", {
-          interactionId: this.interactionId,
-          targetId: target,
-          targetName: person.displayName,
-          transferType: "blind",
-        });
-        this.noteAction("Transferred to " + (person.displayName || "contact") + " at " + target);
-        this.releaseCall("Transferred to " + target + ".");
-        await this.loadContext();
-      } catch (error) {
-        this.toast(error.message || "Transfer failed.");
-      }
+      const started = await this.consult(person, chosen, true);
+      if (!started) return;
+      this.toast("First caller is on hold. When " + (person.displayName || "they") + " answers, click Complete transfer.");
     }
 
     async consult(person, chosen, quiet) {
@@ -2150,10 +2128,6 @@
         this.askCallFrom("interaction", "Complete conference", () => this.conference());
         return;
       }
-      if (this.consultStep !== "connected") {
-        this.toast("Wait until Infinity says the consult is connected.");
-        return;
-      }
       this.noteLocalAction();
       try {
         await infinityRequest("completeConference", { interactionId: this.interactionId });
@@ -2177,10 +2151,6 @@
     async completeTransfer() {
       if (!await this.useLiveCall()) {
         this.askCallFrom("interaction", "Complete transfer", () => this.completeTransfer());
-        return;
-      }
-      if (this.consultStep !== "connected") {
-        this.toast("Wait until Infinity says the consult is connected.");
         return;
       }
       this.noteLocalAction();
@@ -2374,29 +2344,26 @@
       addAction("Meeting", mailItems, (mail) => this.openTeams(Object.assign({}, person, { mail: mail }), "meeting"));
       addAction("Conference", phoneItems.concat(mailItems), (item) => this.conferenceWith(person, item.number || item));
       if (this.consultStep === "ringing" || this.consultStep === "connected") {
-        if (this.consultStep === "connected") {
-          const complete = document.createElement("button");
-          complete.type = "button";
-          const completeName = document.createElement("span");
-          completeName.className = "act";
-          completeName.textContent = "Complete conference";
-          complete.appendChild(completeName);
-          complete.addEventListener("click", () => {
-            this.closeActionMenu();
-            this.conference();
-          });
-          const transfer = document.createElement("button");
-          transfer.type = "button";
-          const transferName = document.createElement("span");
-          transferName.className = "act";
-          transferName.textContent = "Complete transfer";
-          transfer.appendChild(transferName);
-          transfer.addEventListener("click", () => {
-            this.closeActionMenu();
-            this.completeTransfer();
-          });
-          menu.append(complete, transfer);
-        }
+        const complete = document.createElement("button");
+        complete.type = "button";
+        const completeName = document.createElement("span");
+        completeName.className = "act";
+        completeName.textContent = "Complete conference";
+        complete.appendChild(completeName);
+        complete.addEventListener("click", () => {
+          this.closeActionMenu();
+          this.conference();
+        });
+        const transfer = document.createElement("button");
+        transfer.type = "button";
+        const transferName = document.createElement("span");
+        transferName.className = "act";
+        transferName.textContent = "Complete transfer";
+        transfer.appendChild(transferName);
+        transfer.addEventListener("click", () => {
+          this.closeActionMenu();
+          this.completeTransfer();
+        });
         const cancel = document.createElement("button");
         cancel.type = "button";
         const cancelName = document.createElement("span");
@@ -2407,7 +2374,7 @@
           this.closeActionMenu();
           this.cancelConsult();
         });
-        menu.appendChild(cancel);
+        menu.append(complete, transfer, cancel);
       }
       addAction("Copy", phoneItems.map((item) => ({ label: item.label, value: item.value.number })).concat(mailItems), (text) => this.copyText(text));
       if (!menu.children.length) {
