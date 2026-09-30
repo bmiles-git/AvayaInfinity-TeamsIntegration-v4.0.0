@@ -15,7 +15,7 @@
   const TOKEN_KEY = "infinity.teams-directory.graph.v1";
   const PRESENCE_KEY = "infinity.teams-directory.presence.v1";
   const PRESENCE_SCOPES = ["User.Read", "Presence.Read", "Presence.Read.All", "offline_access"];
-  const BUILD = "v64";
+  const BUILD = "v65";
   const STARTUP = [];
   let PREVIOUS_LOG = "";
   try {
@@ -382,7 +382,7 @@
             <button type="button" data-dialpad-toggle>Dialpad</button>
             <button type="button" data-complete-transfer hidden>Complete transfer</button>
             <button type="button" data-cancel-consult hidden>Cancel consult</button>
-            <button type="button" class="primary" data-complete hidden>Complete conference</button>
+            <button type="button" data-complete hidden>Complete conference</button>
             <button type="button" data-end-call>End call</button>
             <button type="button" class="primary" data-wrap hidden>Wrap up</button>
           </div>
