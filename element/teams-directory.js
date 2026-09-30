@@ -1343,13 +1343,20 @@
         isCompleted: item.isCompleted,
         consultStatus: item.consultStatus || "",
       }));
-      if (!this.interactionPinned) {
-        const active = this.interactions[0];
+      if (!this.interactionPinned || this.interactionId === this.skipId) {
+        const active = this.interactions.find((item) => item.id !== this.skipId);
         this.interactionId = active ? active.id : "";
+        this.interactionPinned = false;
         if (active && active.queueId) this.queueId = active.queueId;
       } else if (this.interactionId && !this.interactions.some((item) => item.id === this.interactionId)) {
-        this.wrapping = this.interactionId;
-        this.needsWrap = true;
+        if (this.needsWrap && this.wrapping === this.interactionId) {
+          this.needsWrap = true;
+        } else {
+          this.interactionId = "";
+          this.interactionPinned = false;
+          this.needsWrap = false;
+          this.wrapping = "";
+        }
       }
       if (!this.queuePinned || !this.queues.some((queue) => queue.id === this.queueId)) {
         const preferred = this.queues.find((queue) => queue.loggedIn) || this.queues[0];
@@ -1362,6 +1369,25 @@
         await this.readLiveCall(this.interactionId);
       }
       this.fillContext();
+    }
+
+    releaseCall(message) {
+      this.skipId = this.interactionId || this.wrapping || this.skipId || "";
+      this.handedOffUntil = Date.now() + 8000;
+      this.wrapping = "";
+      this.needsWrap = false;
+      this.wrapPrompted = false;
+      this.consulting = false;
+      this.holding = false;
+      this.muted = false;
+      this.interactionId = "";
+      this.interactionPinned = false;
+      this.callNote = "";
+      this.actionLog = [];
+      if (this.ui && this.ui.wrapPanel) this.ui.wrapPanel.hidden = true;
+      if (this.ui && this.ui.wrapNotes) this.ui.wrapNotes.value = "";
+      this.paintCallBar();
+      if (message) this.toast(message);
     }
 
     markWrap() {
@@ -1405,6 +1431,10 @@
       }
       if (data.type === "on-interaction-ended") {
         if (!this.sameCall(data.interactionId)) return;
+        if (Date.now() < (this.handedOffUntil || 0)) {
+          this.releaseCall();
+          return;
+        }
         this.followInteraction(data.interactionId);
         this.markWrap();
         this.paintCallBar();
@@ -1437,12 +1467,15 @@
         return;
       }
       if (data.type === "on-complete-as-conference") {
-        this.followInteraction(data.interactionId);
-        const local = Date.now() < (this.localActionUntil || 0);
         this.consulting = false;
+        this.needsWrap = false;
+        this.wrapping = "";
+        this.wrapPrompted = false;
+        this.interactionPinned = false;
+        if (this.ui && this.ui.wrapPanel) this.ui.wrapPanel.hidden = true;
         this.paintCallBar();
         this.queueReload();
-        if (!local) this.toast("Conference completed.");
+        if (Date.now() >= (this.localActionUntil || 0)) this.toast("Conference completed.");
       }
     }
 
@@ -1481,7 +1514,10 @@
       const consult = String(data.consultStatus || "");
       if (/^(ringing|consulting|connected|initiated|dialing)$/i.test(consult)) this.consulting = true;
       else if (/^(ended|failed|cancelled|canceled|idle)$/i.test(consult)) this.consulting = false;
-      if (data.isCompleted === true || /^(ended|disconnected|wrapup|wrap-up|completed|acw)$/i.test(status)) this.markWrap();
+      if (data.isCompleted === true || /^(ended|disconnected|wrapup|wrap-up|completed|acw)$/i.test(status)) {
+        if (Date.now() < (this.handedOffUntil || 0)) return;
+        this.markWrap();
+      }
     }
 
     async readLiveCall(id) {
@@ -1764,8 +1800,13 @@
         await this.loadContext();
         this.paintCallBar();
       } catch (error) {
+        const message = (error && error.message) || "";
+        if (/not found|unknown interaction|already|completed|no interaction|does not exist|invalid/i.test(message)) {
+          this.releaseCall("That call is already finished.");
+          return;
+        }
         this.wrapping = id;
-        this.toast(error.message || "Infinity refused that option.");
+        this.toast(message || "Infinity refused that option.");
       }
     }
 
@@ -2026,7 +2067,8 @@
           transferType: "blind",
         });
         this.noteAction("Transferred to " + (person.displayName || "contact") + " at " + target);
-        this.toast("Transferring to " + target + ".");
+        this.releaseCall("Transferred to " + target + ".");
+        await this.loadContext();
       } catch (error) {
         this.toast(error.message || "Transfer failed.");
       }
@@ -2082,9 +2124,15 @@
       try {
         await infinityRequest("completeConference", { interactionId: this.interactionId });
         this.consulting = false;
-        this.pendingConference = "";
+        this.needsWrap = false;
+        this.wrapping = "";
+        this.wrapPrompted = false;
+        this.interactionPinned = false;
+        if (this.ui && this.ui.wrapPanel) this.ui.wrapPanel.hidden = true;
         this.noteAction("Completed the conference");
-        this.toast("Conference completed.");
+        this.toast("Conference completed. You are still on the call.");
+        await this.loadContext();
+        if (this.interactionId) this.interactionPinned = true;
         this.paintCallBar();
       } catch (error) {
         this.toast(error.message || "Could not complete the conference. They may still need to answer.");
@@ -2101,8 +2149,8 @@
         await infinityRequest("completeAttendedTransfer", { interactionId: this.interactionId });
         this.consulting = false;
         this.noteAction("Completed the transfer");
-        this.toast("Transfer completed.");
-        this.paintCallBar();
+        this.releaseCall("Transfer completed.");
+        await this.loadContext();
       } catch (error) {
         this.toast(error.message || "Could not complete the transfer. They may still need to answer.");
       }
