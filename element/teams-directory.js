@@ -269,6 +269,9 @@
       if (this.token) this.setStatus("Signed in" + (this.upn ? " as " + this.upn : "") + ".", true);
       else this.setStatus("Not signed in. Click Sign in.", false);
       window.addEventListener("beforeunload", this.onLeave);
+      this.onHostMessage = (event) => this.handleHostEvent(event);
+      window.addEventListener("message", this.onHostMessage);
+      startup("Listening for actions from the Infinity agent");
       this.renderLists();
       if (this.preview) {
         this.queues = [{ id: "care", name: "Care", loggedIn: true }, { id: "sales", name: "Sales", loggedIn: false }];
@@ -289,6 +292,8 @@
 
     disconnectedCallback() {
       if (this.oauth) this.oauth.cancel();
+      if (this.onHostMessage) window.removeEventListener("message", this.onHostMessage);
+      clearTimeout(this.hostReload);
       clearInterval(this.contextTimer);
       clearInterval(this.callStateTimer);
       clearInterval(this.presencePoll);
@@ -1364,6 +1369,93 @@
       this.muted = false;
     }
 
+    noteLocalAction() {
+      this.localActionUntil = Date.now() + 2000;
+    }
+
+    queueReload() {
+      clearTimeout(this.hostReload);
+      this.hostReload = setTimeout(() => {
+        if (!this.preview) this.loadContext();
+      }, 300);
+    }
+
+    followInteraction(id) {
+      if (!id || id === this.interactionId) return;
+      this.interactionId = id;
+      this.interactionPinned = true;
+    }
+
+    handleHostEvent(event) {
+      const data = event.data;
+      if (!data || typeof data !== "object" || !data.type) return;
+      if (data.type === "api-response" || data.type === "api-request" || data.type === "oauth-callback" || data.type === "oauth-config-request") return;
+      if (data.type === "interaction-status-changed") {
+        this.applyRemoteStatus(data.interactionId, data.status);
+        return;
+      }
+      if (data.type === "on-interaction-ended") {
+        this.followInteraction(data.interactionId);
+        this.markWrap();
+        this.paintCallBar();
+        this.queueReload();
+        return;
+      }
+      if (data.type === "on-interaction-accepted" || data.type === "on-interaction-focus-changed") {
+        if (!data.interactionId) return;
+        this.followInteraction(data.interactionId);
+        this.needsWrap = false;
+        this.queueReload();
+        return;
+      }
+      if (data.type === "on-interaction-updated" || data.type === "interaction-data-reload") {
+        this.followInteraction(data.interactionId);
+        this.queueReload();
+        return;
+      }
+      if (data.type === "consult-status-changed") {
+        this.applyRemoteConsult(data);
+        return;
+      }
+      if (data.type === "on-complete-as-conference") {
+        this.followInteraction(data.interactionId);
+        const local = Date.now() < (this.localActionUntil || 0);
+        this.consulting = false;
+        this.paintCallBar();
+        this.queueReload();
+        if (!local) this.toast("Conference completed.");
+      }
+    }
+
+    applyRemoteStatus(id, status) {
+      this.followInteraction(id);
+      const wasHolding = !!this.holding;
+      const text = String(status || "");
+      if (/hold/i.test(text)) this.holding = true;
+      else if (/connect|talk|resume|active|establish/i.test(text) && !/disconnect/i.test(text)) {
+        this.holding = false;
+        if (!/wrap/i.test(text)) this.needsWrap = false;
+      }
+      if (callEnded(text)) this.markWrap();
+      this.paintCallBar();
+      this.queueReload();
+      if (Date.now() < (this.localActionUntil || 0)) return;
+      if (this.holding !== wasHolding) this.toast(this.holding ? "Call is on hold." : "Call resumed.");
+    }
+
+    applyRemoteConsult(data) {
+      this.followInteraction(data.interactionId);
+      const was = !!this.consulting;
+      const status = String(data.consultStatus || "");
+      if (/cancel|end|fail|idle|complete|drop|terminat/i.test(status)) this.consulting = false;
+      else if (status) this.consulting = true;
+      this.paintCallBar();
+      this.queueReload();
+      if (Date.now() < (this.localActionUntil || 0)) return;
+      if (data.error) this.toast(String(data.error));
+      else if (this.consulting !== was) this.toast(this.consulting ? "Consult started." : "Consult ended.");
+    }
+
     async readLiveCall(id) {
       const data = await infinityRequest("getInteraction", { interactionId: id }).catch(() => null);
       if (!data || typeof data !== "object") return;
@@ -1542,6 +1634,7 @@
       const id = this.interactionId || this.wrapping;
       if (!id) return;
       if (!window.confirm("End this call?")) return;
+      this.noteLocalAction();
       try {
         await infinityRequest("endInteraction", { interactionId: id });
         this.wrapping = id;
@@ -1923,6 +2016,7 @@
         this.toast("Add an area code. Infinity dials that number as E.164.");
         return false;
       }
+      this.noteLocalAction();
       try {
         await infinityRequest("consultCall", phone
           ? { interactionId: this.interactionId, phoneNumber: phone }
@@ -1953,6 +2047,7 @@
         this.askCallFrom("interaction", "Complete conference", () => this.conference());
         return;
       }
+      this.noteLocalAction();
       try {
         await infinityRequest("completeConference", { interactionId: this.interactionId });
         this.consulting = false;
@@ -1970,6 +2065,7 @@
         this.askCallFrom("interaction", "Complete transfer", () => this.completeTransfer());
         return;
       }
+      this.noteLocalAction();
       try {
         await infinityRequest("completeAttendedTransfer", { interactionId: this.interactionId });
         this.consulting = false;
@@ -1983,6 +2079,7 @@
 
     async cancelConsult() {
       if (!this.interactionId) return;
+      this.noteLocalAction();
       try {
         await infinityRequest("attendedTransferCancel", { interactionId: this.interactionId });
         this.consulting = false;
@@ -1996,6 +2093,7 @@
 
     async holdCall() {
       if (!this.interactionId) return;
+      this.noteLocalAction();
       try {
         if (this.holding) {
           await infinityRequest("resumeInteraction", { interactionId: this.interactionId });
@@ -2016,6 +2114,7 @@
 
     async muteCall() {
       if (!this.interactionId) return;
+      this.noteLocalAction();
       try {
         if (this.muted) {
           await infinityRequest("unmuteInteraction", { interactionId: this.interactionId });
