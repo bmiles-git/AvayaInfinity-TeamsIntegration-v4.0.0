@@ -2158,6 +2158,7 @@
       try {
         await infinityRequest("completeConference", { interactionId: this.interactionId });
         this.consulting = false;
+        this.consultStep = "";
         this.needsWrap = false;
         this.wrapping = "";
         this.wrapPrompted = false;
