@@ -139,6 +139,11 @@
     .filters { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
     .call-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 10px; }
     .call-bar[hidden] { display: none; }
+    .call-bar span { color: #c5d0e0; font-size: 13px; }
+    .call-bar button { min-height: 36px; }
+    .dialpad { display: grid; grid-template-columns: repeat(3, 48px); gap: 6px; margin-top: 8px; width: max-content; }
+    .dialpad[hidden] { display: none; }
+    .dialpad button { min-height: 36px; padding: 0; }
     .call-notes { display: grid; gap: 6px; margin-top: 8px; }
     .call-notes[hidden] { display: none; }
     .call-notes label { display: grid; gap: 4px; color: #93a0b8; font-size: 12px; }
@@ -356,10 +361,16 @@
           </div>
           <div class="call-bar" data-call-bar hidden>
             <span data-call-label>This call</span>
+            <button type="button" data-hold>Hold</button>
+            <button type="button" data-mute>Mute</button>
+            <button type="button" data-dialpad-toggle>Dialpad</button>
+            <button type="button" data-complete-transfer hidden>Complete transfer</button>
+            <button type="button" data-cancel-consult hidden>Cancel consult</button>
             <button type="button" class="primary" data-complete hidden>Complete conference</button>
             <button type="button" data-end-call>End call</button>
             <button type="button" data-wrap>Wrap up</button>
           </div>
+          <div class="dialpad" data-dialpad hidden></div>
           <div class="call-notes" data-call-notes hidden>
             <label>Call notes
               <textarea data-call-note rows="3" aria-label="Call notes" placeholder="Saved on this Infinity interaction"></textarea>
@@ -435,6 +446,11 @@
         callBar: app.querySelector("[data-call-bar]"),
         callLabel: app.querySelector("[data-call-label]"),
         complete: app.querySelector("[data-complete]"),
+        completeTransfer: app.querySelector("[data-complete-transfer]"),
+        cancelConsult: app.querySelector("[data-cancel-consult]"),
+        hold: app.querySelector("[data-hold]"),
+        mute: app.querySelector("[data-mute]"),
+        dialpad: app.querySelector("[data-dialpad]"),
         wrapPanel: app.querySelector("[data-wrap-panel]"),
         wrapActions: app.querySelector("[data-wrap-actions]"),
         disposition: app.querySelector("[data-disposition]"),
@@ -557,6 +573,20 @@
       });
       app.querySelector("[data-end-call]").addEventListener("click", () => this.endCall());
       app.querySelector("[data-complete]").addEventListener("click", () => this.conference());
+      app.querySelector("[data-complete-transfer]").addEventListener("click", () => this.completeTransfer());
+      app.querySelector("[data-cancel-consult]").addEventListener("click", () => this.cancelConsult());
+      app.querySelector("[data-hold]").addEventListener("click", () => this.holdCall());
+      app.querySelector("[data-mute]").addEventListener("click", () => this.muteCall());
+      app.querySelector("[data-dialpad-toggle]").addEventListener("click", () => {
+        this.ui.dialpad.hidden = !this.ui.dialpad.hidden;
+      });
+      "123456789*0#".split("").forEach((digit) => {
+        const key = document.createElement("button");
+        key.type = "button";
+        key.textContent = digit;
+        key.addEventListener("click", () => this.sendDigit(digit));
+        this.ui.dialpad.appendChild(key);
+      });
       app.querySelector("[data-wrap]").addEventListener("click", () => { this.ui.wrapPanel.hidden = false; this.paintWrapActions(); });
       app.querySelector("[data-wrap-cancel]").addEventListener("click", () => { this.ui.wrapPanel.hidden = true; });
       this.ui.wrapNotes.addEventListener("input", () => {
@@ -1261,7 +1291,24 @@
         if (!this.interactionId || !this.queues.some((queue) => queue.id === this.queueId)) this.queueId = preferred ? preferred.id : "";
         this.queuePinned = false;
       }
+      if (this.interactionId) await this.readLiveCall(this.interactionId);
       this.fillContext();
+    }
+
+    async readLiveCall(id) {
+      const data = await infinityRequest("getInteraction", { interactionId: id }).catch(() => null);
+      if (!data || typeof data !== "object") return;
+      const status = String(data.status || data.interactionStatus || (data.details && data.details.status) || "").toLowerCase();
+      if (/hold/.test(status)) this.holding = true;
+      else if (/connect|talk|active|established/.test(status)) this.holding = false;
+      if (typeof data.muted === "boolean") this.muted = data.muted;
+      else if (typeof data.isMuted === "boolean") this.muted = data.isMuted;
+      const consult = String(data.consultStatus || (data.consult && (data.consult.status || data.consult)) || "");
+      if (consult && !/idle|none|cancel|complete|end/i.test(consult)) this.consulting = true;
+      else if (consult && /cancel|complete|idle|end/i.test(consult)) this.consulting = false;
+      const extra = dispositionCodes(data);
+      const live = this.interactions.find((item) => item.id === id);
+      if (live && extra.length) live.codes = Array.from(new Set((live.codes || []).concat(extra)));
     }
 
     async useLiveCall() {
@@ -1337,6 +1384,11 @@
       if (this.ui.callNotes) this.ui.callNotes.hidden = !id;
       this.ui.callLabel.textContent = live ? live.label : "This call";
       if (this.ui.complete) this.ui.complete.hidden = !this.consulting;
+      if (this.ui.completeTransfer) this.ui.completeTransfer.hidden = !this.consulting;
+      if (this.ui.cancelConsult) this.ui.cancelConsult.hidden = !this.consulting;
+      if (this.ui.hold) this.ui.hold.textContent = this.holding ? "Resume" : "Hold";
+      if (this.ui.mute) this.ui.mute.textContent = this.muted ? "Unmute" : "Mute";
+      if (!id && this.ui.dialpad) this.ui.dialpad.hidden = true;
       this.paintWrapActions();
       if (live && this.priorFor !== live.id && live.notes.indexOf("Teams Directory") < 0) {
         this.priorFor = live.id;
@@ -1485,6 +1537,8 @@
         }
         this.wrapping = "";
         this.consulting = false;
+        this.holding = false;
+        this.muted = false;
         if (this.interactionId === id) {
           this.interactionId = "";
           this.interactionPinned = false;
@@ -1716,6 +1770,8 @@
           if (this.ui.wrapNotes) this.ui.wrapNotes.value = "";
         }
         this.consulting = false;
+        this.holding = false;
+        this.muted = false;
         this.lastDialed = number;
         this.noteAction("Called " + (person.displayName || "contact") + " at " + number);
         this.toast("Calling " + number + ". Right-click the next person to transfer or conference this call.");
@@ -1772,7 +1828,7 @@
           : { interactionId: this.interactionId, transferTo: mail });
         if (!quiet) {
           this.noteAction("Consulted " + (person.displayName || "contact") + (phone ? " at " + phone : ""));
-          this.toast("Consulting " + (phone || person.displayName) + ". When they answer, click Complete conference.");
+          this.toast("Consulting " + (phone || person.displayName) + ". When they answer, complete the transfer, complete the conference, or cancel.");
         }
         this.consulting = true;
         this.paintCallBar();
@@ -1788,7 +1844,7 @@
       if (!started) return;
       this.consulting = true;
       this.paintCallBar();
-      this.toast("Consulting " + (person.displayName || "them") + ". When they answer, click Complete conference.");
+      this.toast("Consulting " + (person.displayName || "them") + ". When they answer, complete the transfer, complete the conference, or cancel.");
     }
 
     async conference() {
@@ -1805,6 +1861,85 @@
         this.paintCallBar();
       } catch (error) {
         this.toast(error.message || "Could not complete the conference. They may still need to answer.");
+      }
+    }
+
+    async completeTransfer() {
+      if (!await this.useLiveCall()) {
+        this.askCallFrom("interaction", "Complete transfer", () => this.completeTransfer());
+        return;
+      }
+      try {
+        await infinityRequest("completeAttendedTransfer", { interactionId: this.interactionId });
+        this.consulting = false;
+        this.noteAction("Completed the transfer");
+        this.toast("Transfer completed.");
+        this.paintCallBar();
+      } catch (error) {
+        this.toast(error.message || "Could not complete the transfer. They may still need to answer.");
+      }
+    }
+
+    async cancelConsult() {
+      if (!this.interactionId) return;
+      try {
+        await infinityRequest("attendedTransferCancel", { interactionId: this.interactionId });
+        this.consulting = false;
+        this.noteAction("Canceled the consult");
+        this.toast("Consult canceled. You are back with the caller.");
+        this.paintCallBar();
+      } catch (error) {
+        this.toast(error.message || "Could not cancel the consult.");
+      }
+    }
+
+    async holdCall() {
+      if (!this.interactionId) return;
+      try {
+        if (this.holding) {
+          await infinityRequest("resumeInteraction", { interactionId: this.interactionId });
+          this.holding = false;
+          this.noteAction("Resumed the call");
+          this.toast("Call resumed.");
+        } else {
+          await infinityRequest("holdInteraction", { interactionId: this.interactionId });
+          this.holding = true;
+          this.noteAction("Placed the call on hold");
+          this.toast("Call on hold.");
+        }
+        this.paintCallBar();
+      } catch (error) {
+        this.toast(error.message || "Could not change hold.");
+      }
+    }
+
+    async muteCall() {
+      if (!this.interactionId) return;
+      try {
+        if (this.muted) {
+          await infinityRequest("unmuteInteraction", { interactionId: this.interactionId });
+          this.muted = false;
+          this.toast("Microphone on.");
+        } else {
+          await infinityRequest("muteInteraction", { interactionId: this.interactionId });
+          this.muted = true;
+          this.toast("Microphone muted.");
+        }
+        this.paintCallBar();
+      } catch (error) {
+        this.toast(error.message || "Could not change mute.");
+      }
+    }
+
+    async sendDigit(digit) {
+      if (!this.interactionId) {
+        this.toast("There is no call for the dialpad.");
+        return;
+      }
+      try {
+        await infinityRequest("sendDialpadDigit", { digit: digit, interactionId: this.interactionId, noSendDialTone: false });
+      } catch (error) {
+        this.toast(error.message || "Could not send " + digit + ".");
       }
     }
 
@@ -1930,7 +2065,27 @@
           this.closeActionMenu();
           this.conference();
         });
-        menu.appendChild(complete);
+        const transfer = document.createElement("button");
+        transfer.type = "button";
+        const transferName = document.createElement("span");
+        transferName.className = "act";
+        transferName.textContent = "Complete transfer";
+        transfer.appendChild(transferName);
+        transfer.addEventListener("click", () => {
+          this.closeActionMenu();
+          this.completeTransfer();
+        });
+        const cancel = document.createElement("button");
+        cancel.type = "button";
+        const cancelName = document.createElement("span");
+        cancelName.className = "act";
+        cancelName.textContent = "Cancel consult";
+        cancel.appendChild(cancelName);
+        cancel.addEventListener("click", () => {
+          this.closeActionMenu();
+          this.cancelConsult();
+        });
+        menu.append(complete, transfer, cancel);
       }
       addAction("Copy", phoneItems.map((item) => ({ label: item.label, value: item.value.number })).concat(mailItems), (text) => this.copyText(text));
       if (!menu.children.length) {
