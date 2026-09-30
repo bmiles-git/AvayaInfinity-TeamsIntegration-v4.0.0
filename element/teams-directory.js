@@ -241,6 +241,8 @@
       }
       this.directoryReady = this.restoreDirectory();
       this.book = readBook(this.upn);
+      startup(this.book.groups.length ? "Loaded " + this.book.groups.length + " saved groups" : "No saved groups in this browser");
+      this.restoreBookFromDatabase();
       if (this.preview && !this.book.groups.length) {
         const sample = makeGroup("Care", "manual", "", DEMO);
         sample.id = "sample";
@@ -1654,6 +1656,18 @@
       this.presenceTimer = setTimeout(() => this.refreshPresence(), 200);
     }
 
+    async restoreBookFromDatabase() {
+      const saved = await idbGet("book");
+      if (bookScore(saved) <= bookScore(this.book)) return;
+      this.book = saved;
+      this.activeGroupId = this.book.defaultGroupId || (this.book.groups[0] && this.book.groups[0].id) || this.activeGroupId || "";
+      startup("Restored " + this.book.groups.length + " groups from the browser database");
+      if (this.ui) {
+        this.fillGroups();
+        if (!this.query.trim()) this.renderLists();
+      }
+    }
+
     async restoreDirectory() {
       let saved = readToken();
       if (!saved) saved = await idbGet(TOKEN_KEY);
@@ -2901,7 +2915,7 @@
         this.shared = data.shared || {};
         this.privateNotes = data.privateNotes || {};
         const book = data.book;
-        if (book && Array.isArray(book.groups)) {
+        if (book && Array.isArray(book.groups) && (book.groups.length || !this.book.groups.length)) {
           this.book = { defaultGroupId: book.defaultGroupId || "", groups: book.groups };
           this.activeGroupId = this.book.defaultGroupId || (this.book.groups[0] && this.book.groups[0].id) || "";
           writeBook(this.upn, this.book);
@@ -3229,42 +3243,72 @@
     });
   }
 
+  function bookScore(book) {
+    if (!book || !Array.isArray(book.groups)) return -1;
+    return book.groups.reduce((count, group) => count + 1 + ((group.people && group.people.length) || 0), 0);
+  }
+
   function readBook(upn) {
-    const own = loadBook(BOOK_PREFIX + (upn || "local"));
-    if (own) return own;
-    const pending = loadBook(PENDING_KEY);
-    if (pending) {
-      writeBook(upn, pending);
-      try { localStorage.removeItem(PENDING_KEY); } catch { /* ignore */ }
-      return pending;
-    }
-    if (upn) {
-      const local = loadBook(BOOK_PREFIX + "local");
-      if (local) {
-        writeBook(upn, local);
-        return local;
+    let best = null;
+    let bestScore = -1;
+    const consider = (book) => {
+      const score = bookScore(book);
+      if (score > bestScore) {
+        best = book;
+        bestScore = score;
+      }
+    };
+    consider(loadBook(BOOK_PREFIX + (upn || "local")));
+    consider(loadBook(PENDING_KEY));
+    consider(loadBook(BOOK_PREFIX + "local"));
+    try {
+      for (let i = 0; i < localStorage.length; i += 1) {
+        const key = localStorage.key(i) || "";
+        if (key.indexOf(BOOK_PREFIX) === 0) consider(loadBook(key));
+      }
+    } catch { /* ignore */ }
+    try {
+      for (let i = 0; i < sessionStorage.length; i += 1) {
+        const key = sessionStorage.key(i) || "";
+        if (key.indexOf(BOOK_PREFIX) === 0 || key === PENDING_KEY) consider(loadBook(key));
+      }
+    } catch { /* ignore */ }
+    if (!best) {
+      const old = readFavorites();
+      if (old.length) {
+        const group = makeGroup("Favorites", "manual", "", old);
+        best = { defaultGroupId: group.id, groups: [group] };
       }
     }
-    const old = readFavorites();
-    if (old.length) {
-      const group = makeGroup("Favorites", "manual", "", old);
-      const book = { defaultGroupId: group.id, groups: [group] };
-      writeBook(upn, book);
-      return book;
-    }
-    return emptyBook();
+    if (!best) return emptyBook();
+    if (upn) writeBook(upn, best);
+    return best;
   }
 
   function loadBook(key) {
     try {
-      const book = JSON.parse(localStorage.getItem(key) || "null");
-      if (book && Array.isArray(book.groups)) return book;
+      const local = JSON.parse(localStorage.getItem(key) || "null");
+      if (local && Array.isArray(local.groups)) return local;
+    } catch { /* ignore */ }
+    try {
+      const session = JSON.parse(sessionStorage.getItem(key) || "null");
+      if (session && Array.isArray(session.groups)) return session;
     } catch { /* ignore */ }
     return null;
   }
 
   function writeBook(upn, book) {
-    try { localStorage.setItem(BOOK_PREFIX + (upn || "local"), JSON.stringify(book)); } catch { /* ignore */ }
+    if (!book || !Array.isArray(book.groups)) return;
+    if (!book.groups.length) {
+      const existing = loadBook(BOOK_PREFIX + (upn || "local")) || loadBook(PENDING_KEY);
+      if (existing && existing.groups && existing.groups.length) return;
+    }
+    const text = JSON.stringify(book);
+    [BOOK_PREFIX + (upn || "local"), BOOK_PREFIX + "local", PENDING_KEY].forEach((key) => {
+      try { localStorage.setItem(key, text); } catch { /* ignore */ }
+      try { sessionStorage.setItem(key, text); } catch { /* ignore */ }
+    });
+    idbSet("book", book);
   }
 
   function writePending(book) {
