@@ -15,6 +15,7 @@
   const TOKEN_KEY = "infinity.teams-directory.graph.v1";
   const PRESENCE_KEY = "infinity.teams-directory.presence.v1";
   const PRESENCE_SCOPES = ["User.Read", "Presence.Read", "Presence.Read.All", "offline_access"];
+  const BUILD = "v63";
   const STARTUP = [];
   let PREVIOUS_LOG = "";
   try {
@@ -63,6 +64,7 @@
     .menu { position: absolute; left: 0; right: auto; top: calc(100% + 6px); z-index: 6; min-width: 190px; background: #1c2433; border: 1px solid #313b52; border-radius: 10px; padding: 6px; display: grid; gap: 6px; }
     .menu[hidden] { display: none; }
     .menu button { width: 100%; text-align: left; min-height: 36px; }
+    .version { padding: 4px 8px 2px; color: #9eb6e0; font-size: 12px; }
     button.danger { color: #ffb4ae; border-color: #6b3030; }
     .group-actions { display: flex; gap: 8px; align-items: end; }
     h1 { margin: 0; font-size: 18px; letter-spacing: -0.02em; }
@@ -321,6 +323,7 @@
                 <button type="button" data-import>Restore config</button>
                 <button type="button" data-log-download>Download startup log</button>
                 <button type="button" data-log-email>Email startup log</button>
+                <div class="version">teams-directory.js ${BUILD}</div>
               </div>
             </div>
           </div>
@@ -1378,6 +1381,7 @@
       this.needsWrap = false;
       this.wrapPrompted = false;
       this.consulting = false;
+      this.consultStep = "";
       this.holding = false;
       this.muted = false;
       this.interactionId = "";
@@ -1395,6 +1399,7 @@
       if (!this.wrapping) this.wrapping = this.interactionId;
       this.holding = false;
       this.consulting = false;
+      this.consultStep = "";
       this.muted = false;
     }
 
@@ -1431,14 +1436,7 @@
       }
       if (data.type === "on-interaction-ended") {
         if (!this.sameCall(data.interactionId)) return;
-        if (Date.now() < (this.handedOffUntil || 0)) {
-          this.releaseCall();
-          return;
-        }
-        this.followInteraction(data.interactionId);
-        this.markWrap();
-        this.paintCallBar();
-        this.queueReload();
+        this.noteEnded(data.interactionId);
         return;
       }
       if (data.type === "on-interaction-accepted" || data.type === "on-interaction-focus-changed") {
@@ -1497,7 +1495,24 @@
       this.queueReload();
       if (Date.now() < (this.localActionUntil || 0)) return;
       if (data.error) this.toast(String(data.error));
-      else if (this.consulting !== was) this.toast(this.consulting ? "Consult started." : "Consult ended.");
+      else if (this.consulting !== was) this.toast(this.consultStep === "connected" ? "Consult connected." : (this.consulting ? "Consult ringing." : "Consult ended."));
+    }
+
+    async noteEnded(id) {
+      if (Date.now() < (this.handedOffUntil || 0)) {
+        this.releaseCall();
+        return;
+      }
+      const data = await infinityRequest("getInteraction", { interactionId: id }).catch(() => null);
+      const status = String((data && (data.status || data.interactionStatus)) || "").toLowerCase();
+      if (/^(wrapup|wrap-up|acw)$/.test(status)) {
+        this.followInteraction(id);
+        this.markWrap();
+        this.paintCallBar();
+        return;
+      }
+      if (this.needsWrap) return;
+      this.releaseCall("Call ended.");
     }
 
     applyLive(data) {
@@ -1511,12 +1526,23 @@
       if (typeof data.isMute === "boolean") this.muted = data.isMute;
       else if (typeof data.isMuted === "boolean") this.muted = data.isMuted;
       else if (typeof data.muted === "boolean") this.muted = data.muted;
-      const consult = String(data.consultStatus || "");
-      if (/^(ringing|consulting|connected|initiated|dialing)$/i.test(consult)) this.consulting = true;
-      else if (/^(ended|failed|cancelled|canceled|idle)$/i.test(consult)) this.consulting = false;
-      if (data.isCompleted === true || /^(ended|disconnected|wrapup|wrap-up|completed|acw)$/i.test(status)) {
+      const consult = String(data.consultStatus || "").toLowerCase();
+      if (consult === "connected") {
+        this.consulting = true;
+        this.consultStep = "connected";
+      } else if (consult === "ringing" || consult === "dialing" || consult === "initiated" || consult === "consulting") {
+        this.consulting = true;
+        this.consultStep = "ringing";
+      } else if (consult === "ended" || consult === "failed" || consult === "cancelled" || consult === "canceled" || consult === "idle") {
+        this.consulting = false;
+        this.consultStep = "";
+      }
+      if (/^(wrapup|wrap-up|acw)$/i.test(status)) {
         if (Date.now() < (this.handedOffUntil || 0)) return;
         this.markWrap();
+      } else if (data.isCompleted === true || /^(ended|disconnected|completed)$/i.test(status)) {
+        if (Date.now() < (this.handedOffUntil || 0) || this.needsWrap) return;
+        this.releaseCall("Call ended.");
       }
     }
 
@@ -1601,7 +1627,7 @@
       this.ui.callBar.hidden = !id;
       if (this.ui.callNotes) this.ui.callNotes.hidden = !id;
       const base = this.needsWrap ? "Call ended. Wrap it up." : (live ? live.label : "This call");
-      const flags = this.needsWrap ? [] : [this.holding ? "On hold" : "", this.muted ? "Muted" : "", this.consulting ? "Consulting" : ""].filter(Boolean);
+      const flags = this.needsWrap ? [] : [this.holding ? "On hold" : "", this.muted ? "Muted" : "", this.consultStep === "connected" ? "Consult connected" : "", this.consultStep === "ringing" ? "Consult ringing" : ""].filter(Boolean);
       this.ui.callLabel.textContent = flags.length ? base + " · " + flags.join(" · ") : base;
       const ended = !!this.needsWrap;
       if (this.ui.wrap) this.ui.wrap.hidden = !ended;
@@ -1616,9 +1642,11 @@
         this.toast("Call ended. Wrap it up.");
       }
       if (!ended) this.wrapPrompted = false;
-      if (this.ui.complete) this.ui.complete.hidden = !this.consulting;
-      if (this.ui.completeTransfer) this.ui.completeTransfer.hidden = !this.consulting;
-      if (this.ui.cancelConsult) this.ui.cancelConsult.hidden = !this.consulting;
+      const consultReady = this.consultStep === "connected";
+      const consultLive = consultReady || this.consultStep === "ringing";
+      if (this.ui.complete) this.ui.complete.hidden = !consultReady;
+      if (this.ui.completeTransfer) this.ui.completeTransfer.hidden = !consultReady;
+      if (this.ui.cancelConsult) this.ui.cancelConsult.hidden = !consultLive;
       if (this.ui.hold) this.ui.hold.textContent = this.holding ? "Resume" : "Hold";
       if (this.ui.mute) this.ui.mute.textContent = this.muted ? "Unmute" : "Mute";
       if (!id && this.ui.dialpad) this.ui.dialpad.hidden = true;
@@ -2099,6 +2127,7 @@
           this.toast("Consulting " + (phone || person.displayName) + ". When they answer, complete the transfer, complete the conference, or cancel.");
         }
         this.consulting = true;
+        this.consultStep = "ringing";
         this.paintCallBar();
         return true;
       } catch (error) {
@@ -2111,6 +2140,7 @@
       const started = await this.consult(person, chosen, true);
       if (!started) return;
       this.consulting = true;
+      this.consultStep = "ringing";
       this.paintCallBar();
       this.toast("Consulting " + (person.displayName || "them") + ". When they answer, complete the transfer, complete the conference, or cancel.");
     }
@@ -2118,6 +2148,10 @@
     async conference() {
       if (!await this.useLiveCall()) {
         this.askCallFrom("interaction", "Complete conference", () => this.conference());
+        return;
+      }
+      if (this.consultStep !== "connected") {
+        this.toast("Wait until Infinity says the consult is connected.");
         return;
       }
       this.noteLocalAction();
@@ -2144,6 +2178,10 @@
         this.askCallFrom("interaction", "Complete transfer", () => this.completeTransfer());
         return;
       }
+      if (this.consultStep !== "connected") {
+        this.toast("Wait until Infinity says the consult is connected.");
+        return;
+      }
       this.noteLocalAction();
       try {
         await infinityRequest("completeAttendedTransfer", { interactionId: this.interactionId });
@@ -2162,6 +2200,7 @@
       try {
         await infinityRequest("attendedTransferCancel", { interactionId: this.interactionId });
         this.consulting = false;
+        this.consultStep = "";
         this.noteAction("Canceled the consult");
         this.toast("Consult canceled. You are back with the caller.");
         this.paintCallBar();
@@ -2333,27 +2372,30 @@
       addAction("Email", mailItems, (mail) => this.email(Object.assign({}, person, { mail: mail })));
       addAction("Meeting", mailItems, (mail) => this.openTeams(Object.assign({}, person, { mail: mail }), "meeting"));
       addAction("Conference", phoneItems.concat(mailItems), (item) => this.conferenceWith(person, item.number || item));
-      if (this.consulting) {
-        const complete = document.createElement("button");
-        complete.type = "button";
-        const completeName = document.createElement("span");
-        completeName.className = "act";
-        completeName.textContent = "Complete conference";
-        complete.appendChild(completeName);
-        complete.addEventListener("click", () => {
-          this.closeActionMenu();
-          this.conference();
-        });
-        const transfer = document.createElement("button");
-        transfer.type = "button";
-        const transferName = document.createElement("span");
-        transferName.className = "act";
-        transferName.textContent = "Complete transfer";
-        transfer.appendChild(transferName);
-        transfer.addEventListener("click", () => {
-          this.closeActionMenu();
-          this.completeTransfer();
-        });
+      if (this.consultStep === "ringing" || this.consultStep === "connected") {
+        if (this.consultStep === "connected") {
+          const complete = document.createElement("button");
+          complete.type = "button";
+          const completeName = document.createElement("span");
+          completeName.className = "act";
+          completeName.textContent = "Complete conference";
+          complete.appendChild(completeName);
+          complete.addEventListener("click", () => {
+            this.closeActionMenu();
+            this.conference();
+          });
+          const transfer = document.createElement("button");
+          transfer.type = "button";
+          const transferName = document.createElement("span");
+          transferName.className = "act";
+          transferName.textContent = "Complete transfer";
+          transfer.appendChild(transferName);
+          transfer.addEventListener("click", () => {
+            this.closeActionMenu();
+            this.completeTransfer();
+          });
+          menu.append(complete, transfer);
+        }
         const cancel = document.createElement("button");
         cancel.type = "button";
         const cancelName = document.createElement("span");
@@ -2364,7 +2406,7 @@
           this.closeActionMenu();
           this.cancelConsult();
         });
-        menu.append(complete, transfer, cancel);
+        menu.appendChild(cancel);
       }
       addAction("Copy", phoneItems.map((item) => ({ label: item.label, value: item.value.number })).concat(mailItems), (text) => this.copyText(text));
       if (!menu.children.length) {
