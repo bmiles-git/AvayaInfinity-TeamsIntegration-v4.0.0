@@ -253,15 +253,8 @@
       this.presenceReady = this.restorePresence();
       this.renderShell();
       this.paintAuth();
-      this.directoryReady.then(async () => {
-        if (!this.token) {
-          const access = await this.hostDirectoryToken(false);
-          if (access) {
-            await this.acceptDirectoryToken({ access_token: access });
-            return;
-          }
-          return this.silentSignIn();
-        }
+      this.directoryReady.then(() => {
+        if (!this.token) return;
         this.book = readBook(this.upn);
         this.activeGroupId = this.book.defaultGroupId || this.activeGroupId || (this.book.groups[0] && this.book.groups[0].id) || "";
         this.paintAuth();
@@ -626,11 +619,6 @@
       try {
         this.setStatus("Opening Microsoft sign-in…", false);
         startup("Sign-in opened");
-        const hosted = await this.hostDirectoryToken(true);
-        if (hosted) {
-          await this.acceptDirectoryToken({ access_token: hosted });
-          return;
-        }
         if (this.oauth) this.oauth.cancel();
         const verifier = randomVerifier(64);
         const challenge = await codeChallenge(verifier);
@@ -657,49 +645,6 @@
       } finally {
         this.busy = false;
         this.ui.signIn.disabled = false;
-      }
-    }
-
-    async hostDirectoryToken(interactive) {
-      const endpoints = {
-        authorizationEndpoint: AUTHORITY + "/oauth2/v2.0/authorize",
-        tokenEndpoint: AUTHORITY + "/oauth2/v2.0/token",
-        clientId: CLIENT_ID,
-        scopes: SCOPES,
-        redirectUri: REDIRECT_URI,
-      };
-      if (!interactive) {
-        try {
-          startup("Asking Infinity for the saved sign-in");
-          const refreshed = tokenText(await infinityRequest("refreshToken", { tokenEndpoint: endpoints.tokenEndpoint, clientId: CLIENT_ID }, 10000));
-          if (refreshed && await this.tokenWorks(refreshed)) {
-            startup("Infinity restored the sign-in");
-            return refreshed;
-          }
-        } catch (error) {
-          startup("Infinity had no saved sign-in. " + ((error && error.message) || ""));
-        }
-        return "";
-      }
-      startup("Asking Infinity to sign in and keep the session");
-      try {
-        const jwt = tokenText(await infinityRequest("getAvayaJwt", Object.assign({ forceRefresh: false }, endpoints), 180000));
-        if (jwt && await this.tokenWorks(jwt)) {
-          startup("Infinity is keeping the sign-in");
-          return jwt;
-        }
-      } catch (error) {
-        startup("Infinity sign-in was not used. " + ((error && error.message) || ""));
-      }
-      return "";
-    }
-
-    async tokenWorks(access) {
-      try {
-        const response = await fetch(GRAPH + "/me?$select=id", { headers: { Authorization: "Bearer " + access } });
-        return response.ok;
-      } catch {
-        return false;
       }
     }
 
