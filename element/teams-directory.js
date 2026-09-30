@@ -234,6 +234,7 @@
         if (this.preview && !this.storeUrl) this.storeUrl = location.origin;
       }
       const saved = readToken();
+      startup(saved && (saved.token || saved.refresh) ? "Saved sign-in found" + (saved.upn ? " for " + saved.upn : "") : "No saved sign-in");
       if (saved && saved.token) {
         this.token = saved.token;
         this.upn = saved.upn || "";
@@ -251,7 +252,7 @@
       this.renderShell();
       this.paintAuth();
       this.directoryReady.then(() => {
-        if (!this.token) return;
+        if (!this.token) return this.silentSignIn();
         this.book = readBook(this.upn);
         this.activeGroupId = this.book.defaultGroupId || this.activeGroupId || (this.book.groups[0] && this.book.groups[0].id) || "";
         this.paintAuth();
@@ -636,23 +637,7 @@
           return;
         }
         const token = await this.waitForHelper(popup, verifier, CLIENT_ID);
-        const payload = decodeJwt(token.access_token);
-        this.token = token.access_token;
-        this.upn = (payload && (payload.preferred_username || payload.upn)) || "";
-        const exp = (payload && payload.exp) || (token.expires_in ? Math.floor(Date.now() / 1000) + Number(token.expires_in) : 0);
-        writeToken(this.token, this.upn, exp, token.refresh_token || "");
-        this.paintAuth();
-        this.setStatus("Signed in" + (this.upn ? " as " + this.upn : "") + ".", true);
-        this.book = readBook(this.upn);
-        this.activeGroupId = this.book.defaultGroupId || this.activeGroupId || (this.book.groups[0] && this.book.groups[0].id) || "";
-        this.homeLoaded = false;
-        this.fillGroups();
-        if (this.query.trim().length >= 2) await this.runSearch();
-        else {
-          this.renderLists();
-          await this.pullStore();
-          await this.ensureHomeGroup();
-        }
+        await this.acceptDirectoryToken(token);
       } catch (error) {
         if (!(error && error.cancelled)) this.setStatus(error && error.message ? error.message : "Sign-in did not finish.", false);
       } finally {
@@ -661,7 +646,67 @@
       }
     }
 
-    waitForHelper(popup, verifier, clientId) {
+    async acceptDirectoryToken(token) {
+      const payload = decodeJwt(token.access_token);
+      this.token = token.access_token;
+      this.upn = (payload && (payload.preferred_username || payload.upn)) || "";
+      const exp = (payload && payload.exp) || (token.expires_in ? Math.floor(Date.now() / 1000) + Number(token.expires_in) : 0);
+      writeToken(this.token, this.upn, exp, token.refresh_token || "");
+      this.paintAuth();
+      this.setStatus("Signed in" + (this.upn ? " as " + this.upn : "") + ".", true);
+      this.book = readBook(this.upn);
+      this.activeGroupId = this.book.defaultGroupId || this.activeGroupId || (this.book.groups[0] && this.book.groups[0].id) || "";
+      this.homeLoaded = false;
+      this.fillGroups();
+      if (this.query.trim().length >= 2) await this.runSearch();
+      else {
+        this.renderLists();
+        await this.pullStore();
+        await this.ensureHomeGroup();
+      }
+    }
+
+    async silentSignIn() {
+      if (this.token || this.preview || this.busy) return;
+      if (!window.crypto || !crypto.subtle) return;
+      startup("Trying to restore the Microsoft session");
+      const frame = document.createElement("iframe");
+      frame.setAttribute("aria-hidden", "true");
+      frame.title = "Restore sign-in";
+      frame.style.cssText = "position:absolute;width:0;height:0;border:0;";
+      this.shadowRoot.appendChild(frame);
+      try {
+        const verifier = randomVerifier(64);
+        const challenge = await codeChallenge(verifier);
+        const auth = new URL(AUTHORITY + "/oauth2/v2.0/authorize");
+        auth.searchParams.set("client_id", CLIENT_ID);
+        auth.searchParams.set("response_type", "code");
+        auth.searchParams.set("response_mode", "query");
+        auth.searchParams.set("redirect_uri", REDIRECT_URI);
+        auth.searchParams.set("scope", SCOPES.join(" "));
+        auth.searchParams.set("code_challenge", challenge);
+        auth.searchParams.set("code_challenge_method", "S256");
+        auth.searchParams.set("state", randomVerifier(16));
+        auth.searchParams.set("prompt", "none");
+        const hint = readLoginHint();
+        if (hint) auth.searchParams.set("login_hint", hint);
+        const pending = this.waitForHelper(frame, verifier, CLIENT_ID, { timeout: 12000, quiet: true });
+        frame.src = auth.toString();
+        const token = await pending;
+        startup("Microsoft session restored");
+        await this.acceptDirectoryToken(token);
+      } catch (error) {
+        const message = (error && error.message) || "";
+        startup("Saved sign-in was not restored. " + message);
+        if (!/login_required|interaction_required|consent_required|timeout|timed out|cancel/i.test(message)) {
+          this.setStatus("Click Sign in.", false);
+        }
+      } finally {
+        frame.remove();
+      }
+    }
+
+    waitForHelper(popup, verifier, clientId, options) {
       const config = {
         tokenEndpoint: AUTHORITY + "/oauth2/v2.0/token",
         clientId: clientId || CLIENT_ID,
@@ -683,7 +728,8 @@
           const data = event.data;
           if (!data || typeof data !== "object") return;
           if (data.type === "oauth-config-request" && event.source) {
-            this.setStatus("Microsoft accepted the account. Finishing sign-in…", false);
+            startup("OAuth helper asked for the sign-in config");
+            if (!(options && options.quiet)) this.setStatus("Microsoft accepted the account. Finishing sign-in…", false);
             event.source.postMessage({ type: "oauth-config-response", config: config, codeVerifier: verifier }, "*");
             return;
           }
@@ -697,11 +743,11 @@
             finish(new Error("The OAuth helper did not return a token."));
             return;
           }
-          try { popup.close(); } catch { /* ignore */ }
+          try { if (popup && popup.close) popup.close(); } catch { /* ignore */ }
           finish(null, params);
         };
         window.addEventListener("message", onMessage);
-        const timer = setTimeout(() => finish(new Error("Sign-in timed out. Close the Microsoft window and click Sign in again.")), 180000);
+        const timer = setTimeout(() => finish(new Error(options && options.quiet ? "timed out" : "Sign-in timed out. Close the Microsoft window and click Sign in again.")), (options && options.timeout) || 180000);
         this.oauth = { cancel: () => finish(Object.assign(new Error("cancelled"), { cancelled: true })) };
       });
     }
@@ -3372,6 +3418,7 @@
       const session = JSON.parse(sessionStorage.getItem(key) || "null");
       if (session && (session.token || session.refresh)) return session;
     } catch { /* ignore */ }
+    if (key === TOKEN_KEY) return readCookieToken();
     return null;
   }
 
@@ -3380,12 +3427,53 @@
     try { localStorage.setItem(key, text); } catch { /* ignore */ }
     try { sessionStorage.setItem(key, text); } catch { /* ignore */ }
     idbSet(key, value);
+    if (key === TOKEN_KEY) writeCookieToken(value);
   }
 
   function removeStore(key) {
     try { localStorage.removeItem(key); } catch { /* ignore */ }
     try { sessionStorage.removeItem(key); } catch { /* ignore */ }
     idbSet(key, null);
+    if (key === TOKEN_KEY) writeCookieToken(null);
+  }
+
+  function readCookieToken() {
+    try {
+      const parts = String(document.cookie || "").split("; ");
+      const row = parts.find((part) => part.indexOf("td_graph=") === 0);
+      if (!row) return null;
+      const saved = JSON.parse(decodeURIComponent(row.slice("td_graph=".length)));
+      if (!saved || (!saved.token && !saved.refresh)) return null;
+      return saved;
+    } catch { return null; }
+  }
+
+  function writeCookieToken(value) {
+    try {
+      if (!value || (!value.token && !value.refresh)) {
+        document.cookie = "td_graph=; Max-Age=0; Path=/; Secure; SameSite=Lax";
+        document.cookie = "td_hint=; Max-Age=0; Path=/; Secure; SameSite=Lax";
+        return;
+      }
+      const packed = encodeURIComponent(JSON.stringify({
+        refresh: value.refresh || "",
+        upn: value.upn || "",
+        exp: value.exp || 0,
+        token: value.token && value.token.length < 2800 ? value.token : "",
+      }));
+      if (packed.length < 3900) document.cookie = "td_graph=" + packed + "; Max-Age=1209600; Path=/; Secure; SameSite=Lax";
+      if (value.upn) document.cookie = "td_hint=" + encodeURIComponent(value.upn) + "; Max-Age=1209600; Path=/; Secure; SameSite=Lax";
+    } catch { /* ignore */ }
+  }
+
+  function readLoginHint() {
+    const saved = readToken();
+    if (saved && saved.upn) return saved.upn;
+    try {
+      const parts = String(document.cookie || "").split("; ");
+      const row = parts.find((part) => part.indexOf("td_hint=") === 0);
+      return row ? decodeURIComponent(row.slice("td_hint=".length)) : "";
+    } catch { return ""; }
   }
 
   function idbStore() {
