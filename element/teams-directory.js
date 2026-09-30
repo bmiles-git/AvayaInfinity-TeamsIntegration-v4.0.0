@@ -34,7 +34,14 @@
     button { cursor: pointer; }
     .app { height: 100%; display: flex; flex-direction: column; background: #10141c; color: #e7ecf5; font-family: "Segoe UI", "Avenir Next", "Trebuchet MS", sans-serif; }
     .top { padding: 14px 16px 10px; border-bottom: 1px solid #313b52; background: #171d28; }
-    .title-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+    .settings { position: relative; flex: none; }
+    .settings-btn { min-height: 36px; width: 36px; padding: 0; display: grid; place-items: center; }
+    .settings-btn svg { display: block; }
+    .menu { position: absolute; right: 0; top: calc(100% + 6px); z-index: 6; min-width: 190px; background: #1c2433; border: 1px solid #313b52; border-radius: 10px; padding: 6px; display: grid; gap: 6px; }
+    .menu[hidden] { display: none; }
+    .menu button { width: 100%; text-align: left; min-height: 36px; }
+    button.danger { color: #ffb4ae; border-color: #6b3030; }
+    .group-actions { display: flex; gap: 8px; align-items: end; }
     h1 { margin: 0; font-size: 18px; letter-spacing: -0.02em; }
     .sub { margin: 4px 0 0; color: #93a0b8; font-size: 13px; line-height: 1.45; }
     .row { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
@@ -92,7 +99,7 @@
     .star[aria-pressed="true"] { color: #f3df9a; border-color: #d4a017; }
     .actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
     .actions button { min-height: 36px; padding: 0 10px; font-size: 13px; }
-    .context { display: grid; grid-template-columns: 1fr 1fr auto; gap: 8px; margin-top: 10px; align-items: end; }
+    .context { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 8px; margin-top: 10px; align-items: end; }
     .context label { display: grid; gap: 4px; color: #93a0b8; font-size: 12px; }
     select { width: 100%; min-height: 40px; background: #232b3d; color: #e7ecf5; border: 1px solid #313b52; border-radius: 10px; padding: 6px 8px; color-scheme: dark; }
     .toast { margin: 0 16px 12px; background: #232b3d; border: 1px solid #313b52; border-radius: 10px; padding: 8px 12px; color: #e7ecf5; }
@@ -246,6 +253,15 @@
               <h1>Teams Directory</h1>
               <p class="sub">Search fills people, departments, and groups as you type. Contact cards load only for what is on screen.</p>
             </div>
+            <div class="settings">
+              <button class="settings-btn" type="button" data-settings aria-label="Settings" aria-expanded="false" title="Settings">
+                <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9c.3.7.9 1.2 1.6 1.3H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1.1z"/></svg>
+              </button>
+              <div class="menu" data-settings-menu hidden>
+                <button type="button" data-export>Download config</button>
+                <button type="button" data-import>Restore config</button>
+              </div>
+            </div>
           </div>
           <div class="row">
             <button class="primary" type="button" data-signin>Sign in</button>
@@ -262,6 +278,12 @@
               </select>
             </label>
           </div>
+          <div class="row">
+            <div class="group-buttons" data-group-buttons></div>
+            <button type="button" data-new>New group</button>
+            <button type="button" data-landing>Landing page</button>
+            <input type="file" data-import-file accept="application/json,.json" hidden />
+          </div>
           <div class="context">
             <label>Saved group
               <select data-groups aria-label="Saved group"></select>
@@ -269,16 +291,13 @@
             <label>Group name
               <input data-group-name aria-label="Group name" />
             </label>
-            <button type="button" data-save-group hidden>Save changes</button>
+            <label>Group note
+              <input data-group-note aria-label="Group note" />
+            </label>
           </div>
           <div class="row">
-            <div class="group-buttons" data-group-buttons></div>
-            <button type="button" data-new>New group</button>
-            <button type="button" data-landing>Landing page</button>
-            <button type="button" data-delete>Delete group</button>
-            <button type="button" data-export>Download config</button>
-            <button type="button" data-import>Restore config</button>
-            <input type="file" data-import-file accept="application/json,.json" hidden />
+            <button type="button" data-save-group hidden>Save changes</button>
+            <button type="button" data-delete class="danger">Delete group</button>
           </div>
           <div class="gate" data-export-panel hidden>
             <h3>Save the config file</h3>
@@ -289,6 +308,7 @@
               <button type="button" data-export-close>Close</button>
             </div>
           </div>
+          <div class="context">
             <label>Queue
               <select data-queue aria-label="Queue"></select>
             </label>
@@ -344,6 +364,9 @@
         favTitle: app.querySelector("[data-fav-title]"),
         favGroups: app.querySelector("[data-fav-groups]"),
         exportPanel: app.querySelector("[data-export-panel]"),
+        settings: app.querySelector("[data-settings]"),
+        settingsMenu: app.querySelector("[data-settings-menu]"),
+        deleteGroup: app.querySelector("[data-delete]"),
       };
       this.ui.groups.addEventListener("change", () => this.selectGroup(this.ui.groups.value));
       this.ui.groupName.addEventListener("input", () => this.paintGroupSave());
@@ -352,11 +375,27 @@
       app.querySelector("[data-new]").addEventListener("click", () => this.createGroup());
       app.querySelector("[data-landing]").addEventListener("click", () => this.makeLanding());
       app.querySelector("[data-delete]").addEventListener("click", () => this.deleteGroup());
-      app.querySelector("[data-export]").addEventListener("click", () => this.downloadConfig());
+      app.querySelector("[data-settings]").addEventListener("click", (event) => {
+        event.stopPropagation();
+        const open = this.ui.settingsMenu.hidden;
+        this.ui.settingsMenu.hidden = !open;
+        this.ui.settings.setAttribute("aria-expanded", open ? "true" : "false");
+      });
+      app.addEventListener("click", (event) => {
+        if (!this.ui.settingsMenu || this.ui.settingsMenu.hidden) return;
+        if (event.target.closest("[data-settings], [data-settings-menu]")) return;
+        this.ui.settingsMenu.hidden = true;
+        this.ui.settings.setAttribute("aria-expanded", "false");
+      });
+      const closeSettings = () => {
+        this.ui.settingsMenu.hidden = true;
+        this.ui.settings.setAttribute("aria-expanded", "false");
+      };
+      app.querySelector("[data-export]").addEventListener("click", () => { closeSettings(); this.downloadConfig(); });
       app.querySelector("[data-export-choose]").addEventListener("click", () => this.chooseConfigFolder());
       app.querySelector("[data-export-copy]").addEventListener("click", () => this.copyConfig());
       app.querySelector("[data-export-close]").addEventListener("click", () => { this.ui.exportPanel.hidden = true; });
-      app.querySelector("[data-import]").addEventListener("click", () => app.querySelector("[data-import-file]").click());
+      app.querySelector("[data-import]").addEventListener("click", () => { closeSettings(); app.querySelector("[data-import-file]").click(); });
       app.querySelector("[data-import-file]").addEventListener("change", (event) => {
         const file = event.target.files && event.target.files[0];
         event.target.value = "";
@@ -1691,7 +1730,11 @@
     deleteGroup() {
       if (!this.keepGroupEdits()) return;
       const group = this.openGroup();
-      if (!group) return;
+      if (!group) {
+        this.toast("Select a group first.");
+        return;
+      }
+      if (!window.confirm("Delete " + (group.name || "this group") + "? This removes the saved group only. Nobody is deleted from Teams.")) return;
       this.book.groups = this.book.groups.filter((item) => item.id !== group.id);
       if (this.book.defaultGroupId === group.id) this.book.defaultGroupId = "";
       this.activeGroupId = this.book.defaultGroupId || (this.book.groups[0] && this.book.groups[0].id) || "";
@@ -1881,6 +1924,7 @@
       this.ui.groupNote.value = group ? (group.note || "") : "";
       this.ui.groupName.disabled = !group;
       this.ui.groupNote.disabled = !group;
+      if (this.ui.deleteGroup) this.ui.deleteGroup.disabled = !group;
     }
 
     visiblePeople() {
