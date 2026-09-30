@@ -346,6 +346,7 @@
               <button type="button" data-wrap-cancel>Cancel</button>
             </div>
           </div>
+          <p class="status" data-status></p>
           <div class="gate" data-fav hidden>
             <h3 data-fav-title>Add to a group</h3>
             <div class="row" data-fav-groups></div>
@@ -538,8 +539,8 @@
       }
       this.busy = true;
       this.ui.signIn.disabled = true;
-      this.setStatus("Opening Microsoft sign-in…", false);
       try {
+        this.setStatus("Opening Microsoft sign-in…", false);
         if (this.oauth) this.oauth.cancel();
         const verifier = randomVerifier(64);
         const challenge = await codeChallenge(verifier);
@@ -2522,6 +2523,7 @@
     }
 
     setStatus(text, ok) {
+      if (!this.ui || !this.ui.status) return;
       this.ui.status.textContent = text;
       this.ui.status.dataset.state = ok ? "ok" : "pending";
     }
