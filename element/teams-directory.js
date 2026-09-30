@@ -898,7 +898,7 @@
       const numbers = this.numberList(person, draft);
       const actions = document.createElement("div");
       actions.className = "actions";
-      [["Call", () => this.placeCall(person, person.dial)], ["Transfer", () => this.transfer(person)], ["Consult", () => this.consult(person)], ["Conference", () => this.conference()], ["IM", () => this.openTeams(person, "chat")], ["Email", () => this.email(person)], ["Meeting", () => this.openTeams(person, "meeting")]].forEach(([label, run]) => {
+      [["Call", () => this.placeCall(person, person.dial)], ["Transfer", () => this.transfer(person)], ["Consult", () => this.consult(person)], ["Conference", () => this.conferenceWith(person, person.dial)], ["IM", () => this.openTeams(person, "chat")], ["Email", () => this.email(person)], ["Meeting", () => this.openTeams(person, "meeting")]].forEach(([label, run]) => {
         const button = document.createElement("button");
         button.type = "button";
         button.textContent = label;
@@ -1171,6 +1171,40 @@
       this.fillContext();
     }
 
+    async useLiveCall() {
+      await this.loadContext();
+      if (this.interactionId && this.interactions.some((item) => item.id === this.interactionId)) return true;
+      const voice = this.interactions.find((item) => !item.commType || /voice|phone|call/i.test(item.commType)) || this.interactions[0];
+      if (!voice) return false;
+      this.interactionId = voice.id;
+      this.interactionPinned = true;
+      if (voice.queueId) this.queueId = voice.queueId;
+      this.fillContext();
+      return true;
+    }
+
+    async rememberPlacedCall(before, created) {
+      const nested = created && created.interaction;
+      const createdId = String((created && (created.interactionId || created.id)) || (nested && (nested.interactionId || nested.id)) || "");
+      let fresh = null;
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        if (attempt) await new Promise((resolve) => setTimeout(resolve, 700));
+        await this.loadContext();
+        fresh = this.interactions.find((item) => item.id === createdId) || this.interactions.find((item) => !before.has(item.id));
+        if (fresh) break;
+      }
+      if (!fresh && createdId) {
+        this.interactionId = createdId;
+        this.interactionPinned = true;
+        return;
+      }
+      if (!fresh) return;
+      this.interactionId = fresh.id;
+      this.interactionPinned = true;
+      if (fresh.queueId) this.queueId = fresh.queueId;
+      this.fillContext();
+    }
+
     fillContext() {
       if (!this.ui) return;
       const queue = this.ui.queue;
@@ -1392,7 +1426,8 @@
         return;
       }
       try {
-        await infinityRequest("createInteraction", {
+        const before = new Set(this.interactions.map((item) => item.id));
+        const created = await infinityRequest("createInteraction", {
           commType: "voice",
           queueId: this.queueId,
           to: number,
@@ -1400,14 +1435,15 @@
           name: person.displayName,
           navigateTo: true,
         });
-        this.toast("Calling " + number + ".");
+        await this.rememberPlacedCall(before, created);
+        this.toast("Calling " + number + ". Right-click the next person to transfer or conference this call.");
       } catch (error) {
         this.toast(error.message || "Call failed.");
       }
     }
 
     async transfer(person, chosen) {
-      if (!this.interactionId) {
+      if (!await this.useLiveCall()) {
         this.askCallFrom("interaction", "Transfer", () => this.transfer(person, chosen));
         return;
       }
@@ -1432,10 +1468,10 @@
       }
     }
 
-    async consult(person, chosen) {
-      if (!this.interactionId) {
-        this.askCallFrom("interaction", "Consult", () => this.consult(person, chosen));
-        return;
+    async consult(person, chosen, quiet) {
+      if (!await this.useLiveCall()) {
+        this.askCallFrom("interaction", "Consult", () => this.consult(person, chosen, quiet));
+        return false;
       }
       const typed = String(chosen || person.dial || (person.phones && person.phones[0]) || "").trim();
       const email = typed.indexOf("@") >= 0 ? typed : "";
@@ -1445,25 +1481,43 @@
       const mail = email || person.mail || person.userPrincipalName || "";
       if (typed && !email && !phone) {
         this.toast("Add an area code. Infinity dials that number as E.164.");
-        return;
+        return false;
       }
       try {
         await infinityRequest("consultCall", phone
           ? { interactionId: this.interactionId, phoneNumber: phone }
           : { interactionId: this.interactionId, transferTo: mail });
-        this.toast("Consulting " + (phone || person.displayName) + ". Use Conference to join the caller, or Transfer to complete.");
+        if (!quiet) this.toast("Consulting " + (phone || person.displayName) + ". Choose Conference to join them.");
+        return true;
       } catch (error) {
         this.toast(error.message || "Consult failed.");
+        return false;
+      }
+    }
+
+    async conferenceWith(person, chosen) {
+      const key = person.id + "|" + String(chosen || "");
+      if (this.pendingConference === key) return this.conference();
+      const started = await this.consult(person, chosen, true);
+      if (!started || !this.interactionId) return;
+      try {
+        await infinityRequest("completeConference", { interactionId: this.interactionId });
+        this.pendingConference = "";
+        this.toast(person.displayName + " was added to the call.");
+      } catch (error) {
+        this.pendingConference = key;
+        this.toast("Consulting " + person.displayName + ". When they answer, choose Conference again to join them.");
       }
     }
 
     async conference() {
-      if (!this.interactionId) {
+      if (!await this.useLiveCall()) {
         this.askCallFrom("interaction", "Conference", () => this.conference());
         return;
       }
       try {
         await infinityRequest("completeConference", { interactionId: this.interactionId });
+        this.pendingConference = "";
         this.toast("Conference started.");
       } catch (error) {
         this.toast(error.message || "Conference failed.");
@@ -1571,16 +1625,9 @@
       addAction("Chat", mailItems, (mail) => this.openTeams(Object.assign({}, person, { mail: mail }), "chat"));
       addAction("Email", mailItems, (mail) => this.email(Object.assign({}, person, { mail: mail })));
       addAction("Meeting", mailItems, (mail) => this.openTeams(Object.assign({}, person, { mail: mail }), "meeting"));
+      addAction("Conference", phoneItems.concat(mailItems), (item) => this.conferenceWith(person, item.number || item));
       addAction("Copy", phoneItems.map((item) => ({ label: item.label, value: item.value.number })).concat(mailItems), (text) => this.copyText(text));
-      const conference = document.createElement("button");
-      conference.type = "button";
-      conference.textContent = "Conference";
-      conference.addEventListener("click", () => {
-        this.closeActionMenu();
-        this.conference();
-      });
-      menu.appendChild(conference);
-      if (menu.children.length === 1 && !choices.phones.length && !choices.emails.length) {
+      if (!menu.children.length) {
         const note = document.createElement("button");
         note.type = "button";
         note.disabled = true;
