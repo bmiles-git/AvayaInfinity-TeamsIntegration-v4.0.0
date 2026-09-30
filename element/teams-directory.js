@@ -1571,6 +1571,7 @@
       addAction("Chat", mailItems, (mail) => this.openTeams(Object.assign({}, person, { mail: mail }), "chat"));
       addAction("Email", mailItems, (mail) => this.email(Object.assign({}, person, { mail: mail })));
       addAction("Meeting", mailItems, (mail) => this.openTeams(Object.assign({}, person, { mail: mail }), "meeting"));
+      addAction("Copy", phoneItems.map((item) => ({ label: item.label, value: item.value.number })).concat(mailItems), (text) => this.copyText(text));
       const conference = document.createElement("button");
       conference.type = "button";
       conference.textContent = "Conference";
@@ -1599,6 +1600,23 @@
       };
       this.actionCloser = closer;
       setTimeout(() => this.shadowRoot.addEventListener("click", closer), 0);
+    }
+
+    async copyText(text) {
+      const value = String(text || "");
+      if (!value) return;
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) await navigator.clipboard.writeText(value);
+        else throw new Error("clipboard");
+      } catch {
+        const area = document.createElement("textarea");
+        area.value = value;
+        this.shadowRoot.appendChild(area);
+        area.select();
+        try { document.execCommand("copy"); } catch { /* the toast still tells them what was selected */ }
+        area.remove();
+      }
+      this.toast("Copied " + value);
     }
 
     closeActionMenu() {
