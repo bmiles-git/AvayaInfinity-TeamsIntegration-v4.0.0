@@ -1380,6 +1380,11 @@
       }, 300);
     }
 
+    sameCall(id) {
+      if (!id || !this.interactionId) return true;
+      return id === this.interactionId || id === this.wrapping;
+    }
+
     followInteraction(id) {
       if (!id || id === this.interactionId) return;
       this.interactionId = id;
@@ -1391,10 +1396,12 @@
       if (!data || typeof data !== "object" || !data.type) return;
       if (data.type === "api-response" || data.type === "api-request" || data.type === "oauth-callback" || data.type === "oauth-config-request") return;
       if (data.type === "interaction-status-changed") {
+        if (!this.sameCall(data.interactionId)) return;
         this.applyRemoteStatus(data.interactionId, data.status);
         return;
       }
       if (data.type === "on-interaction-ended") {
+        if (!this.sameCall(data.interactionId)) return;
         this.followInteraction(data.interactionId);
         this.markWrap();
         this.paintCallBar();
@@ -1414,6 +1421,7 @@
         return;
       }
       if (data.type === "consult-status-changed") {
+        if (!this.sameCall(data.interactionId)) return;
         this.applyRemoteConsult(data);
         return;
       }
@@ -1432,11 +1440,11 @@
       const wasHolding = !!this.holding;
       const text = String(status || "");
       if (/hold/i.test(text)) this.holding = true;
+      else if (callEnded(text)) this.markWrap();
       else if (/connect|talk|resume|active|establish/i.test(text) && !/disconnect/i.test(text)) {
         this.holding = false;
-        if (!/wrap/i.test(text)) this.needsWrap = false;
+        if (!(this.needsWrap && Date.now() < (this.localActionUntil || 0) + 4000)) this.needsWrap = false;
       }
-      if (callEnded(text)) this.markWrap();
       this.paintCallBar();
       this.queueReload();
       if (Date.now() < (this.localActionUntil || 0)) return;
@@ -1631,21 +1639,30 @@
     }
 
     async endCall() {
+      if (!this.interactionId) await this.useLiveCall();
       const id = this.interactionId || this.wrapping;
-      if (!id) return;
-      if (!window.confirm("End this call?")) return;
+      if (!id) {
+        this.toast("There is no call to end.");
+        return;
+      }
       this.noteLocalAction();
+      this.toast("Ending the call…");
       try {
         await infinityRequest("endInteraction", { interactionId: id });
         this.wrapping = id;
         this.needsWrap = true;
         this.wrapPrompted = true;
         this.interactionPinned = true;
+        this.holding = false;
+        this.consulting = false;
         this.noteAction("Ended the call");
         this.ui.wrapPanel.hidden = false;
         this.paintWrapActions();
+        this.paintCallBar();
         this.toast("Call ended. Finish the wrap-up here.");
         await this.loadContext();
+        this.needsWrap = true;
+        this.wrapping = this.wrapping || id;
         this.paintCallBar();
       } catch (error) {
         this.toast(error.message || "Could not end the call.");
