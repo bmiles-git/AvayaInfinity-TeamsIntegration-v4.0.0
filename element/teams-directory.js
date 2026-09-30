@@ -60,7 +60,9 @@
     .status { margin: 8px 0 0; color: #f3df9a; font-size: 13px; line-height: 1.45; }
     .status[data-state="ok"] { color: #b7ebc9; }
     .scroll { flex: 1; overflow: auto; padding: 12px 16px 20px; }
-    .section { margin: 0 0 8px; color: #93a0b8; font-size: 12px; letter-spacing: 0.04em; text-transform: uppercase; }
+    .section { margin: 0; color: #93a0b8; font-size: 12px; letter-spacing: 0; text-transform: none; font-weight: 400; }
+    .section-row { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; }
+    .section-delete { min-height: 22px; padding: 0 8px; font-size: 12px; line-height: 1; color: #ffb4ae; border-color: #6b3030; }
     .card { padding: 8px 10px; margin-bottom: 6px; background: #171d28; border: 1px solid #313b52; border-radius: 10px; }
     .card.compact { cursor: pointer; }
     .card.compact:hover { border-color: #5a5a5a; }
@@ -254,15 +256,12 @@
       app.innerHTML = `
         <div class="top">
           <div class="title-row">
-            <div>
-              <h1>Teams Directory</h1>
-              <p class="sub">Search fills people, departments, and groups as you type. Contact cards load only for what is on screen.</p>
-            </div>
             <div class="settings">
               <button class="settings-btn" type="button" data-settings aria-label="Settings" aria-expanded="false" title="Settings">
                 <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9c.3.7.9 1.2 1.6 1.3H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1.1z"/></svg>
               </button>
               <div class="menu" data-settings-menu hidden>
+                <button type="button" data-signout hidden>Sign out</button>
                 <button type="button" data-export>Download config</button>
                 <button type="button" data-import>Restore config</button>
               </div>
@@ -270,7 +269,6 @@
           </div>
           <div class="row">
             <button class="primary" type="button" data-signin>Sign in</button>
-            <button type="button" data-signout hidden>Sign out</button>
             <input type="search" data-search placeholder="Search name, email, phone, or department" aria-label="Search the directory" />
             <label class="status-filter">Filter by Status
               <select data-status-filter aria-label="Filter by status">
@@ -286,7 +284,6 @@
           <div class="row">
             <div class="group-buttons" data-group-buttons></div>
             <button type="button" data-new>New group</button>
-            <button type="button" data-landing>Landing page</button>
             <input type="file" data-import-file accept="application/json,.json" hidden />
           </div>
           <div class="context">
@@ -302,7 +299,6 @@
           </div>
           <div class="row">
             <button type="button" data-save-group hidden>Save changes</button>
-            <button type="button" data-delete class="danger">Delete group</button>
           </div>
           <div class="gate" data-export-panel hidden>
             <h3>Save the config file</h3>
@@ -379,8 +375,6 @@
       this.ui.groupNote.addEventListener("input", () => this.paintGroupSave());
       this.ui.saveGroup.addEventListener("click", () => this.saveGroup());
       app.querySelector("[data-new]").addEventListener("click", () => this.createGroup());
-      app.querySelector("[data-landing]").addEventListener("click", () => this.makeLanding());
-      app.querySelector("[data-delete]").addEventListener("click", () => this.deleteGroup());
       app.querySelector("[data-settings]").addEventListener("click", (event) => {
         event.stopPropagation();
         const open = this.ui.settingsMenu.hidden;
@@ -440,7 +434,10 @@
         this.renderLists();
       });
       this.ui.signIn.addEventListener("click", () => this.signIn());
-      this.ui.signOut.addEventListener("click", () => this.signOut());
+      this.ui.signOut.addEventListener("click", () => {
+        closeSettings();
+        this.signOut();
+      });
       this.ui.search.addEventListener("input", () => {
         if (this.focusId && !this.leaveFocus()) {
           this.ui.search.value = this.query;
@@ -668,8 +665,7 @@
       const searching = this.query.trim().length >= 2;
       if (!searching) {
         const group = this.openGroup();
-        const label = group ? group.name + (group.id === this.book.defaultGroupId ? " · landing page" : "") : "Saved groups";
-        list.appendChild(section(label));
+        list.appendChild(this.groupHeading(group));
         if (group && group.note) {
           const note = document.createElement("p");
           note.className = "note";
@@ -1500,6 +1496,20 @@
       this.toast(needs === "queue" ? "Choose the queue to call from, then continue." : "Choose the interaction, then continue.");
     }
 
+    groupHeading(group) {
+      const row = document.createElement("div");
+      row.className = "section-row";
+      row.appendChild(section(group ? group.name : "Saved groups"));
+      if (!group) return row;
+      const del = document.createElement("button");
+      del.type = "button";
+      del.className = "section-delete";
+      del.textContent = "Delete group";
+      del.addEventListener("click", () => this.deleteGroup());
+      row.appendChild(del);
+      return row;
+    }
+
     toast(message) {
       const node = this.ui && this.ui.toast;
       if (!node) return;
@@ -1927,7 +1937,7 @@
       this.book.groups.forEach((group) => {
         const option = document.createElement("option");
         option.value = group.id;
-        option.textContent = group.name + (group.id === this.book.defaultGroupId ? " · landing" : "");
+        option.textContent = group.name;
         select.appendChild(option);
       });
       if (this.book.groups.some((group) => group.id === this.activeGroupId)) select.value = this.activeGroupId;
