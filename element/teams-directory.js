@@ -356,7 +356,7 @@
           </div>
           <div class="call-bar" data-call-bar hidden>
             <span data-call-label>This call</span>
-            <button type="button" class="primary" data-complete>Complete conference</button>
+            <button type="button" class="primary" data-complete hidden>Complete conference</button>
             <button type="button" data-end-call>End call</button>
             <button type="button" data-wrap>Wrap up</button>
           </div>
@@ -367,13 +367,13 @@
             <p class="note" data-action-log></p>
           </div>
           <div class="gate" data-wrap-panel hidden>
-            <h3>Wrap up this call</h3>
+            <h3>Finish this call</h3>
+            <div class="row" data-wrap-actions></div>
             <label>Disposition
               <select data-disposition aria-label="Disposition"></select>
               <input data-disposition-text aria-label="Disposition code" placeholder="Disposition code, if this queue requires one" />
             </label>
             <div class="row">
-              <button type="button" class="primary" data-wrap-finish>Finish wrap-up</button>
               <button type="button" data-wrap-cancel>Cancel</button>
             </div>
           </div>
@@ -434,7 +434,9 @@
         callGo: app.querySelector("[data-call-go]"),
         callBar: app.querySelector("[data-call-bar]"),
         callLabel: app.querySelector("[data-call-label]"),
+        complete: app.querySelector("[data-complete]"),
         wrapPanel: app.querySelector("[data-wrap-panel]"),
+        wrapActions: app.querySelector("[data-wrap-actions]"),
         disposition: app.querySelector("[data-disposition]"),
         dispositionText: app.querySelector("[data-disposition-text]"),
         wrapNotes: app.querySelector("[data-call-note]"),
@@ -555,9 +557,8 @@
       });
       app.querySelector("[data-end-call]").addEventListener("click", () => this.endCall());
       app.querySelector("[data-complete]").addEventListener("click", () => this.conference());
-      app.querySelector("[data-wrap]").addEventListener("click", () => { this.ui.wrapPanel.hidden = false; });
+      app.querySelector("[data-wrap]").addEventListener("click", () => { this.ui.wrapPanel.hidden = false; this.paintWrapActions(); });
       app.querySelector("[data-wrap-cancel]").addEventListener("click", () => { this.ui.wrapPanel.hidden = true; });
-      app.querySelector("[data-wrap-finish]").addEventListener("click", () => this.finishWrap());
       this.ui.wrapNotes.addEventListener("input", () => {
         this.callNote = this.ui.wrapNotes.value;
         this.pushCallNotes();
@@ -1208,16 +1209,24 @@
       const live = await infinityRequest("getUserInteractions", { details: true }).catch(() => null);
       const queues = new Map();
       const loggedIn = new Set();
+      this.queueConfig = {};
+      const rememberQueue = (queue) => {
+        const id = queue && (queue.queueId || queue.id);
+        if (!id) return;
+        this.queueConfig[id] = Object.assign({}, this.queueConfig[id] || {}, queue);
+      };
       [].concat((live && live.queue && live.queue.loggedIn) || []).forEach((queue) => {
         const id = queue.queueId || queue.id;
         if (!id) return;
         loggedIn.add(id);
         queues.set(id, queue.name || id);
+        rememberQueue(queue);
       });
       [].concat((info && info.queues) || [], (live && live.queue && live.queue.access) || []).forEach((queue) => {
         const id = queue.queueId || queue.id;
-        if (!id || queues.has(id)) return;
-        queues.set(id, queue.name || id);
+        if (!id) return;
+        if (!queues.has(id)) queues.set(id, queue.name || id);
+        rememberQueue(queue);
       });
       this.queues = Array.from(queues, ([id, name]) => ({ id: id, name: name, loggedIn: loggedIn.has(id) }));
       const raw = [].concat((live && live.interactions) || [], (live && live.viewing) || []);
@@ -1235,6 +1244,7 @@
         commType: item.commType || "",
         codes: dispositionCodes(item),
         notes: String((item.details && item.details.notes) || item.notes || ""),
+        phone: String((item.sourceDetails && (item.sourceDetails.phoneNumber || item.sourceDetails.phone)) || (item.customer && item.customer.phone) || ""),
       }));
       if (!this.interactionPinned) {
         const active = this.interactions[0];
@@ -1326,6 +1336,8 @@
       this.ui.callBar.hidden = !id;
       if (this.ui.callNotes) this.ui.callNotes.hidden = !id;
       this.ui.callLabel.textContent = live ? live.label : "This call";
+      if (this.ui.complete) this.ui.complete.hidden = !this.consulting;
+      this.paintWrapActions();
       if (live && this.priorFor !== live.id && live.notes.indexOf("Teams Directory") < 0) {
         this.priorFor = live.id;
         this.priorNotes = live.notes.trim();
@@ -1401,6 +1413,7 @@
         this.interactionPinned = true;
         this.noteAction("Ended the call");
         this.ui.wrapPanel.hidden = false;
+        this.paintWrapActions();
         this.toast("Call ended. Finish the wrap-up here.");
         await this.loadContext();
         this.paintCallBar();
@@ -1409,23 +1422,69 @@
       }
     }
 
-    async finishWrap() {
+    paintWrapActions() {
+      const box = this.ui && this.ui.wrapActions;
+      if (!box) return;
+      const id = this.wrapping || this.interactionId;
+      const live = this.interactions.find((item) => item.id === id);
+      const config = (live && this.queueConfig && this.queueConfig[live.queueId]) || {};
+      box.replaceChildren();
+      const add = (choice, label) => {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.textContent = label;
+        if (choice === "resolved") button.className = "primary";
+        button.addEventListener("click", () => this.finishChoice(choice));
+        box.appendChild(button);
+      };
+      add("resolved", "Close resolved");
+      add("unresolved", "Close unresolved");
+      if (queueAllows(config, ["voiceCallback", "callback", "showVoiceCallback", "showCallback"])) add("callback", "Callback");
+      ((live && live.codes) || []).forEach((code) => add("code:" + code, code));
+    }
+
+    async finishChoice(choice) {
       const id = this.wrapping || this.interactionId;
       if (!id) {
-        this.toast("There is no call to wrap up.");
+        this.toast("There is no call to finish.");
         return;
       }
-      const listed = (this.ui.disposition.value || "").trim();
-      const typed = (this.ui.dispositionText.value || "").trim();
-      const dispositionCode = listed || typed;
+      const live = this.interactions.find((item) => item.id === id);
       const notes = this.composedNotes();
       try {
         try { await infinityRequest("endInteraction", { interactionId: id }); } catch { /* already ended */ }
-        const params = { interactionId: id };
-        if (dispositionCode) params.dispositionCode = dispositionCode;
-        if (notes) params.notes = notes;
-        await infinityRequest("wrapUpInteraction", params);
+        if (choice === "unresolved") {
+          await infinityRequest("closeUnresolved", { interactionId: id });
+          this.noteAction("Closed unresolved");
+        } else if (choice === "callback") {
+          const phone = this.lastDialed || (live && live.phone) || "";
+          if (!phone) throw new Error("This call has no number to schedule a callback.");
+          await infinityRequest("createInteraction", {
+            commType: "voice",
+            subCommType: "callback",
+            queueId: (live && live.queueId) || this.queueId,
+            to: phone,
+            phone: phone,
+            navigateTo: false,
+          });
+          try {
+            const params = { interactionId: id };
+            if (notes) params.notes = notes;
+            await infinityRequest("wrapUpInteraction", params);
+          } catch { /* the callback was created */ }
+          this.noteAction("Scheduled a callback to " + phone);
+        } else {
+          const coded = choice.indexOf("code:") === 0 ? choice.slice(5) : "";
+          const typed = ((this.ui.disposition && this.ui.disposition.value) || (this.ui.dispositionText && this.ui.dispositionText.value) || "").trim();
+          const params = { interactionId: id };
+          const dispositionCode = coded || typed;
+          if (dispositionCode) params.dispositionCode = dispositionCode;
+          if (notes) params.notes = notes;
+          await infinityRequest("wrapUpInteraction", params);
+          this.noteAction(dispositionCode ? "Closed resolved: " + dispositionCode : "Closed resolved");
+        }
         this.wrapping = "";
+        this.consulting = false;
         if (this.interactionId === id) {
           this.interactionId = "";
           this.interactionPinned = false;
@@ -1436,13 +1495,17 @@
         this.priorNotes = "";
         this.priorFor = "";
         if (this.ui.wrapNotes) this.ui.wrapNotes.value = "";
-        this.toast("Call wrapped up.");
+        this.toast("Call finished.");
         await this.loadContext();
         this.paintCallBar();
       } catch (error) {
         this.wrapping = id;
-        this.toast(error.message || "Wrap-up was refused. Enter the disposition this queue uses, then finish again.");
+        this.toast(error.message || "Infinity refused that option.");
       }
+    }
+
+    async finishWrap() {
+      return this.finishChoice("resolved");
     }
 
     schedulePresence() {
@@ -1643,7 +1706,7 @@
           to: number,
           phone: number,
           name: person.displayName,
-          navigateTo: true,
+          navigateTo: false,
         });
         await this.rememberPlacedCall(before, created);
         if (this.notedCall !== this.interactionId) {
@@ -1652,6 +1715,8 @@
           this.callNote = "";
           if (this.ui.wrapNotes) this.ui.wrapNotes.value = "";
         }
+        this.consulting = false;
+        this.lastDialed = number;
         this.noteAction("Called " + (person.displayName || "contact") + " at " + number);
         this.toast("Calling " + number + ". Right-click the next person to transfer or conference this call.");
       } catch (error) {
@@ -1854,17 +1919,19 @@
       addAction("Email", mailItems, (mail) => this.email(Object.assign({}, person, { mail: mail })));
       addAction("Meeting", mailItems, (mail) => this.openTeams(Object.assign({}, person, { mail: mail }), "meeting"));
       addAction("Conference", phoneItems.concat(mailItems), (item) => this.conferenceWith(person, item.number || item));
-      const complete = document.createElement("button");
-      complete.type = "button";
-      const completeName = document.createElement("span");
-      completeName.className = "act";
-      completeName.textContent = "Complete conference";
-      complete.appendChild(completeName);
-      complete.addEventListener("click", () => {
-        this.closeActionMenu();
-        this.conference();
-      });
-      menu.appendChild(complete);
+      if (this.consulting) {
+        const complete = document.createElement("button");
+        complete.type = "button";
+        const completeName = document.createElement("span");
+        completeName.className = "act";
+        completeName.textContent = "Complete conference";
+        complete.appendChild(completeName);
+        complete.addEventListener("click", () => {
+          this.closeActionMenu();
+          this.conference();
+        });
+        menu.appendChild(complete);
+      }
       addAction("Copy", phoneItems.map((item) => ({ label: item.label, value: item.value.number })).concat(mailItems), (text) => this.copyText(text));
       if (!menu.children.length) {
         const note = document.createElement("button");
@@ -2642,6 +2709,13 @@
   function presenceLabel(person) {
     if (!person || !person.availability) return "Presence unknown";
     return person.activity && person.activity !== person.availability ? person.availability + " · " + person.activity : person.availability;
+  }
+
+  function queueAllows(config, names) {
+    const keys = Object.keys(config || {});
+    const hit = keys.find((key) => names.some((name) => key.toLowerCase() === name.toLowerCase()));
+    if (!hit) return true;
+    return !!config[hit];
   }
 
   function dispositionCodes(item) {
