@@ -112,7 +112,9 @@
     .filters { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
     .call-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 10px; }
     .call-bar[hidden] { display: none; }
-    .call-bar span { color: #c5d0e0; font-size: 13px; }
+    .call-notes { display: grid; gap: 6px; margin-top: 8px; }
+    .call-notes[hidden] { display: none; }
+    .call-notes label { display: grid; gap: 4px; color: #93a0b8; font-size: 12px; }
     .call-from { display: none; gap: 8px; align-items: center; margin-top: 10px; }
     .call-from.open { display: flex; flex-wrap: wrap; }
     .call-from span { color: #93a0b8; font-size: 12px; }
@@ -327,14 +329,17 @@
             <button type="button" data-end-call>End call</button>
             <button type="button" class="primary" data-wrap>Wrap up</button>
           </div>
+          <div class="call-notes" data-call-notes hidden>
+            <label>Call notes
+              <textarea data-call-note rows="3" aria-label="Call notes" placeholder="Saved on this Infinity interaction"></textarea>
+            </label>
+            <p class="note" data-action-log></p>
+          </div>
           <div class="gate" data-wrap-panel hidden>
             <h3>Wrap up this call</h3>
             <label>Disposition
               <select data-disposition aria-label="Disposition"></select>
               <input data-disposition-text aria-label="Disposition code" placeholder="Disposition code, if this queue requires one" />
-            </label>
-            <label>Notes
-              <input data-wrap-notes aria-label="Wrap-up notes" placeholder="Optional" />
             </label>
             <div class="row">
               <button type="button" class="primary" data-wrap-finish>Finish wrap-up</button>
@@ -399,7 +404,9 @@
         wrapPanel: app.querySelector("[data-wrap-panel]"),
         disposition: app.querySelector("[data-disposition]"),
         dispositionText: app.querySelector("[data-disposition-text]"),
-        wrapNotes: app.querySelector("[data-wrap-notes]"),
+        wrapNotes: app.querySelector("[data-call-note]"),
+        actionLogView: app.querySelector("[data-action-log]"),
+        callNotes: app.querySelector("[data-call-notes]"),
       };
       this.ui.groups.addEventListener("change", () => this.selectGroup(this.ui.groups.value));
       this.ui.groupName.addEventListener("input", () => this.paintGroupSave());
@@ -515,6 +522,10 @@
       app.querySelector("[data-wrap]").addEventListener("click", () => { this.ui.wrapPanel.hidden = false; });
       app.querySelector("[data-wrap-cancel]").addEventListener("click", () => { this.ui.wrapPanel.hidden = true; });
       app.querySelector("[data-wrap-finish]").addEventListener("click", () => this.finishWrap());
+      this.ui.wrapNotes.addEventListener("input", () => {
+        this.callNote = this.ui.wrapNotes.value;
+        this.pushCallNotes();
+      });
       this.fillContext();
       this.fillGroups();
     }
@@ -1186,6 +1197,7 @@
         queueId: (item.queue && (item.queue.queueId || item.queue.id)) || "",
         commType: item.commType || "",
         codes: dispositionCodes(item),
+        notes: String((item.details && item.details.notes) || item.notes || ""),
       }));
       if (!this.interactionPinned) {
         const active = this.interactions[0];
@@ -1275,7 +1287,13 @@
       const id = this.wrapping || this.interactionId;
       const live = this.interactions.find((item) => item.id === id);
       this.ui.callBar.hidden = !id;
+      if (this.ui.callNotes) this.ui.callNotes.hidden = !id;
       this.ui.callLabel.textContent = live ? live.label : "This call";
+      if (live && this.priorFor !== live.id && live.notes.indexOf("Teams Directory") < 0) {
+        this.priorFor = live.id;
+        this.priorNotes = live.notes.trim();
+      }
+      this.paintActionLog();
       const codes = (live && live.codes) || [];
       const select = this.ui.disposition;
       const previous = select.value;
@@ -1295,6 +1313,47 @@
       this.ui.dispositionText.hidden = !!codes.length;
     }
 
+    paintActionLog() {
+      if (!this.ui || !this.ui.actionLogView) return;
+      const lines = this.actionLog || [];
+      this.ui.actionLogView.hidden = !lines.length;
+      this.ui.actionLogView.textContent = lines.length ? "Teams Directory\n" + lines.join("\n") : "";
+    }
+
+    noteAction(line) {
+      const stamp = new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+      this.actionLog = (this.actionLog || []).concat(stamp + " " + line).slice(-20);
+      this.paintActionLog();
+      this.pushCallNotes();
+    }
+
+    composedNotes() {
+      const typed = String(this.callNote || "").trim();
+      const log = (this.actionLog || []).join("\n");
+      const block = log ? "Teams Directory\n" + log : "";
+      return [String(this.priorNotes || "").trim(), typed, block].filter(Boolean).join("\n\n");
+    }
+
+    pushCallNotes() {
+      const id = this.wrapping || this.interactionId;
+      if (!id) return;
+      clearTimeout(this.noteTimer);
+      this.noteTimer = setTimeout(() => {
+        const notes = this.composedNotes();
+        if (!notes) return;
+        infinityRequest("updateInteraction", { interactionId: id, notes: notes }).catch(() => {});
+      }, 500);
+    }
+
+    forgetDefaultAtt() {
+      const next = (this.book.groups || []).filter((group) => String(group.name || "").trim().toLowerCase() !== "default att");
+      if (next.length === (this.book.groups || []).length) return;
+      this.book.groups = next;
+      if (!next.some((group) => group.id === this.book.defaultGroupId)) this.book.defaultGroupId = (next[0] && next[0].id) || "";
+      if (!next.some((group) => group.id === this.activeGroupId)) this.activeGroupId = this.book.defaultGroupId || (next[0] && next[0].id) || "";
+      this.saveBook();
+    }
+
     async endCall() {
       const id = this.interactionId || this.wrapping;
       if (!id) return;
@@ -1303,6 +1362,7 @@
         await infinityRequest("endInteraction", { interactionId: id });
         this.wrapping = id;
         this.interactionPinned = true;
+        this.noteAction("Ended the call");
         this.ui.wrapPanel.hidden = false;
         this.toast("Call ended. Finish the wrap-up here.");
         await this.loadContext();
@@ -1321,7 +1381,7 @@
       const listed = (this.ui.disposition.value || "").trim();
       const typed = (this.ui.dispositionText.value || "").trim();
       const dispositionCode = listed || typed;
-      const notes = (this.ui.wrapNotes.value || "").trim();
+      const notes = this.composedNotes();
       try {
         try { await infinityRequest("endInteraction", { interactionId: id }); } catch { /* already ended */ }
         const params = { interactionId: id };
@@ -1334,8 +1394,11 @@
           this.interactionPinned = false;
         }
         this.ui.wrapPanel.hidden = true;
-        this.ui.wrapNotes.value = "";
-        this.ui.dispositionText.value = "";
+        this.callNote = "";
+        this.actionLog = [];
+        this.priorNotes = "";
+        this.priorFor = "";
+        if (this.ui.wrapNotes) this.ui.wrapNotes.value = "";
         this.toast("Call wrapped up.");
         await this.loadContext();
         this.paintCallBar();
@@ -1546,6 +1609,13 @@
           navigateTo: true,
         });
         await this.rememberPlacedCall(before, created);
+        if (this.notedCall !== this.interactionId) {
+          this.notedCall = this.interactionId;
+          this.actionLog = [];
+          this.callNote = "";
+          if (this.ui.wrapNotes) this.ui.wrapNotes.value = "";
+        }
+        this.noteAction("Called " + (person.displayName || "contact") + " at " + number);
         this.toast("Calling " + number + ". Right-click the next person to transfer or conference this call.");
       } catch (error) {
         this.toast(error.message || "Call failed.");
@@ -1572,6 +1642,7 @@
           targetName: person.displayName,
           transferType: "blind",
         });
+        this.noteAction("Transferred to " + (person.displayName || "contact") + " at " + target);
         this.toast("Transferring to " + target + ".");
       } catch (error) {
         this.toast(error.message || "Transfer failed.");
@@ -1597,7 +1668,10 @@
         await infinityRequest("consultCall", phone
           ? { interactionId: this.interactionId, phoneNumber: phone }
           : { interactionId: this.interactionId, transferTo: mail });
-        if (!quiet) this.toast("Consulting " + (phone || person.displayName) + ". Choose Conference to join them.");
+        if (!quiet) {
+          this.noteAction("Consulted " + (person.displayName || "contact") + (phone ? " at " + phone : ""));
+          this.toast("Consulting " + (phone || person.displayName) + ". Choose Conference to join them.");
+        }
         return true;
       } catch (error) {
         this.toast(error.message || "Consult failed.");
@@ -1613,6 +1687,7 @@
       try {
         await infinityRequest("completeConference", { interactionId: this.interactionId });
         this.pendingConference = "";
+        this.noteAction("Conferenced " + (person.displayName || "contact"));
         this.toast(person.displayName + " was added to the call.");
       } catch (error) {
         this.pendingConference = key;
@@ -2213,6 +2288,7 @@
 
     fillGroups() {
       if (!this.ui || !this.ui.groups) return;
+      this.forgetDefaultAtt();
       const select = this.ui.groups;
       select.replaceChildren();
       if (!this.book.groups.length) {
