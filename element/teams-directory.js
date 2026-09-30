@@ -1337,16 +1337,19 @@
         notes: String((item.details && item.details.notes) || item.notes || ""),
         phone: String((item.sourceDetails && (item.sourceDetails.phoneNumber || item.sourceDetails.phone)) || (item.customer && item.customer.phone) || ""),
         status: String(item.status || item.interactionStatus || "").toLowerCase(),
+        isHold: item.isHold,
+        isMute: item.isMute,
+        isMuted: item.isMuted,
+        isCompleted: item.isCompleted,
+        consultStatus: item.consultStatus || "",
       }));
       if (!this.interactionPinned) {
         const active = this.interactions[0];
         this.interactionId = active ? active.id : "";
         if (active && active.queueId) this.queueId = active.queueId;
       } else if (this.interactionId && !this.interactions.some((item) => item.id === this.interactionId)) {
-        if (this.wrapping !== this.interactionId) {
-          this.interactionId = "";
-          this.interactionPinned = false;
-        }
+        this.wrapping = this.interactionId;
+        this.needsWrap = true;
       }
       if (!this.queuePinned || !this.queues.some((queue) => queue.id === this.queueId)) {
         const preferred = this.queues.find((queue) => queue.loggedIn) || this.queues[0];
@@ -1355,7 +1358,7 @@
       }
       if (this.interactionId) {
         const listed = this.interactions.find((item) => item.id === this.interactionId);
-        if (listed && callEnded(listed.status)) this.markWrap();
+        if (listed) this.applyLive(listed);
         await this.readLiveCall(this.interactionId);
       }
       this.fillContext();
@@ -1409,14 +1412,22 @@
         return;
       }
       if (data.type === "on-interaction-accepted" || data.type === "on-interaction-focus-changed") {
-        if (!data.interactionId) return;
+        if (!data.interactionId || data.interactionId === this.wrapping) return;
         this.followInteraction(data.interactionId);
         this.needsWrap = false;
         this.queueReload();
         return;
       }
-      if (data.type === "on-interaction-updated" || data.type === "interaction-data-reload") {
-        this.followInteraction(data.interactionId);
+      if (data.type === "on-interaction-updated") {
+        const body = data.payload || {};
+        const id = data.interactionId || body.interactionId || body.id;
+        if (!this.sameCall(id)) return;
+        this.applyLive(body);
+        this.paintCallBar();
+        return;
+      }
+      if (data.type === "interaction-data-reload") {
+        if (!this.sameCall(data.interactionId)) return;
         this.queueReload();
         return;
       }
@@ -1438,13 +1449,7 @@
     applyRemoteStatus(id, status) {
       this.followInteraction(id);
       const wasHolding = !!this.holding;
-      const text = String(status || "");
-      if (/hold/i.test(text)) this.holding = true;
-      else if (callEnded(text)) this.markWrap();
-      else if (/connect|talk|resume|active|establish/i.test(text) && !/disconnect/i.test(text)) {
-        this.holding = false;
-        if (!(this.needsWrap && Date.now() < (this.localActionUntil || 0) + 4000)) this.needsWrap = false;
-      }
+      this.applyLive({ status: status });
       this.paintCallBar();
       this.queueReload();
       if (Date.now() < (this.localActionUntil || 0)) return;
@@ -1454,9 +1459,7 @@
     applyRemoteConsult(data) {
       this.followInteraction(data.interactionId);
       const was = !!this.consulting;
-      const status = String(data.consultStatus || "");
-      if (/cancel|end|fail|idle|complete|drop|terminat/i.test(status)) this.consulting = false;
-      else if (status) this.consulting = true;
+      this.applyLive({ consultStatus: data.consultStatus, status: "" });
       this.paintCallBar();
       this.queueReload();
       if (Date.now() < (this.localActionUntil || 0)) return;
@@ -1464,18 +1467,27 @@
       else if (this.consulting !== was) this.toast(this.consulting ? "Consult started." : "Consult ended.");
     }
 
+    applyLive(data) {
+      if (!data || typeof data !== "object") return;
+      const status = String(data.status || data.interactionStatus || "").toLowerCase();
+      if (typeof data.isHold === "boolean") this.holding = data.isHold;
+      else if (status === "held" || status === "hold" || status === "onhold") this.holding = true;
+      else if (status === "connected" || status === "resumed") {
+        if (!(this.needsWrap && Date.now() < (this.localActionUntil || 0) + 4000)) this.holding = false;
+      }
+      if (typeof data.isMute === "boolean") this.muted = data.isMute;
+      else if (typeof data.isMuted === "boolean") this.muted = data.isMuted;
+      else if (typeof data.muted === "boolean") this.muted = data.muted;
+      const consult = String(data.consultStatus || "");
+      if (/^(ringing|consulting|connected|initiated|dialing)$/i.test(consult)) this.consulting = true;
+      else if (/^(ended|failed|cancelled|canceled|idle)$/i.test(consult)) this.consulting = false;
+      if (data.isCompleted === true || /^(ended|disconnected|wrapup|wrap-up|completed|acw)$/i.test(status)) this.markWrap();
+    }
+
     async readLiveCall(id) {
       const data = await infinityRequest("getInteraction", { interactionId: id }).catch(() => null);
       if (!data || typeof data !== "object") return;
-      const status = String(data.status || data.interactionStatus || (data.details && data.details.status) || "").toLowerCase();
-      if (/hold/.test(status)) this.holding = true;
-      else if (/connect|talk|active|established/.test(status) && !/disconnect/.test(status)) this.holding = false;
-      if (callEnded(status)) this.markWrap();
-      if (typeof data.muted === "boolean") this.muted = data.muted;
-      else if (typeof data.isMuted === "boolean") this.muted = data.isMuted;
-      const consult = String(data.consultStatus || (data.consult && (data.consult.status || data.consult)) || "");
-      if (consult && !/idle|none|cancel|complete|end/i.test(consult)) this.consulting = true;
-      else if (consult && /cancel|complete|idle|end/i.test(consult)) this.consulting = false;
+      this.applyLive(data);
       const extra = dispositionCodes(data);
       const live = this.interactions.find((item) => item.id === id);
       if (live && extra.length) live.codes = Array.from(new Set((live.codes || []).concat(extra)));
@@ -1552,7 +1564,9 @@
       const live = this.interactions.find((item) => item.id === id);
       this.ui.callBar.hidden = !id;
       if (this.ui.callNotes) this.ui.callNotes.hidden = !id;
-      this.ui.callLabel.textContent = this.needsWrap ? "Call ended. Wrap it up." : (live ? live.label : "This call");
+      const base = this.needsWrap ? "Call ended. Wrap it up." : (live ? live.label : "This call");
+      const flags = this.needsWrap ? [] : [this.holding ? "On hold" : "", this.muted ? "Muted" : "", this.consulting ? "Consulting" : ""].filter(Boolean);
+      this.ui.callLabel.textContent = flags.length ? base + " · " + flags.join(" · ") : base;
       const ended = !!this.needsWrap;
       if (this.ui.wrap) this.ui.wrap.hidden = !ended;
       if (this.ui.endCall) this.ui.endCall.hidden = ended;
