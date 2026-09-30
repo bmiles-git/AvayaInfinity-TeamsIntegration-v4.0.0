@@ -105,7 +105,12 @@
     .toast { margin: 0 16px 12px; background: #232b3d; border: 1px solid #313b52; border-radius: 10px; padding: 8px 12px; color: #e7ecf5; }
     .toast[hidden] { display: none; }
     .filters { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
-    .group-buttons { display: contents; }
+    .call-from { display: none; gap: 8px; align-items: center; margin-top: 10px; }
+    .call-from.open { display: flex; flex-wrap: wrap; }
+    .call-from span { color: #93a0b8; font-size: 12px; }
+    .call-from select { flex: 1; min-width: 140px; min-height: 36px; }
+    .group-buttons { display: flex; flex-wrap: wrap; gap: 8px; }
+    .group-buttons[hidden] { display: none; }
     .group-buttons button[aria-pressed="true"] { background: #e23d32; border-color: #e23d32; color: #fff7f6; }
     .editor[hidden] { display: none; }
     .note { color: #c5d0e0; font-size: 13px; margin: 0; white-space: pre-wrap; }
@@ -285,7 +290,7 @@
             <input type="file" data-import-file accept="application/json,.json" hidden />
           </div>
           <div class="context">
-            <label>Saved group
+            <label data-group-picker hidden>Saved group
               <select data-groups aria-label="Saved group"></select>
             </label>
             <label>Group name
@@ -308,13 +313,11 @@
               <button type="button" data-export-close>Close</button>
             </div>
           </div>
-          <div class="context">
-            <label>Queue
-              <select data-queue aria-label="Queue"></select>
-            </label>
-            <label>Interaction
-              <select data-interaction aria-label="Interaction"></select>
-            </label>
+          <div class="call-from" data-call-from>
+            <span>Call from</span>
+            <select data-queue aria-label="Queue"></select>
+            <select data-interaction aria-label="Interaction"></select>
+            <button type="button" class="primary" data-call-go>Continue</button>
           </div>
           <p class="status" data-status></p>
           <div class="gate" data-fav hidden>
@@ -352,6 +355,7 @@
         interaction: app.querySelector("[data-interaction]"),
         toast: app.querySelector("[data-toast]"),
         groups: app.querySelector("[data-groups]"),
+        groupPicker: app.querySelector("[data-group-picker]"),
         groupButtons: app.querySelector("[data-group-buttons]"),
         groupName: app.querySelector("[data-group-name]"),
         groupNote: app.querySelector("[data-group-note]"),
@@ -367,6 +371,8 @@
         settings: app.querySelector("[data-settings]"),
         settingsMenu: app.querySelector("[data-settings-menu]"),
         deleteGroup: app.querySelector("[data-delete]"),
+        callFrom: app.querySelector("[data-call-from]"),
+        callGo: app.querySelector("[data-call-go]"),
       };
       this.ui.groups.addEventListener("change", () => this.selectGroup(this.ui.groups.value));
       this.ui.groupName.addEventListener("input", () => this.paintGroupSave());
@@ -458,6 +464,24 @@
           this.queueId = chosen.queueId;
           this.ui.queue.value = chosen.queueId;
         }
+      });
+      this.ui.callGo.addEventListener("click", () => {
+        const run = this.pendingCall;
+        if (!run) {
+          this.ui.callFrom.classList.remove("open");
+          return;
+        }
+        if (this.pendingCallNeeds === "queue" && !this.queueId) {
+          this.toast("Select a queue first.");
+          return;
+        }
+        if (this.pendingCallNeeds === "interaction" && !this.interactionId) {
+          this.toast("Select an interaction first.");
+          return;
+        }
+        this.pendingCall = null;
+        this.ui.callFrom.classList.remove("open");
+        run();
       });
       this.fillContext();
       this.fillGroups();
@@ -1362,7 +1386,7 @@
         return;
       }
       if (!this.queueId) {
-        this.toast("Select a queue first. There is no active interaction to take the queue from.");
+        this.askCallFrom("queue", "Call", () => this.placeCall(person, phone, asExtension));
         return;
       }
       try {
@@ -1382,7 +1406,7 @@
 
     async transfer(person) {
       if (!this.interactionId) {
-        this.toast("Select the interaction to transfer. None is active.");
+        this.askCallFrom("interaction", "Transfer", () => this.transfer(person));
         return;
       }
       const raw = String(person.dial || (person.phones && person.phones[0]) || person.mail || person.userPrincipalName || "").trim();
@@ -1406,7 +1430,7 @@
 
     async consult(person) {
       if (!this.interactionId) {
-        this.toast("Select a voice interaction to consult. None is active.");
+        this.askCallFrom("interaction", "Consult", () => this.consult(person));
         return;
       }
       const typed = String(person.dial || (person.phones && person.phones[0]) || "").trim();
@@ -1428,7 +1452,7 @@
 
     async conference() {
       if (!this.interactionId) {
-        this.toast("Select the interaction to conference. Start a consult first.");
+        this.askCallFrom("interaction", "Conference", () => this.conference());
         return;
       }
       try {
@@ -1465,6 +1489,15 @@
       }
       const tab = window.open("https://teams.microsoft.com/l/chat/0/0?users=" + encodeURIComponent(mail), "_blank", "noopener");
       if (!tab) this.toast("Allow popups to open the Teams chat.");
+    }
+
+    askCallFrom(needs, label, run) {
+      this.pendingCallNeeds = needs;
+      this.pendingCall = run;
+      if (!this.ui || !this.ui.callFrom) return;
+      this.ui.callGo.textContent = label;
+      this.ui.callFrom.classList.add("open");
+      this.toast(needs === "queue" ? "Choose the queue to call from, then continue." : "Choose the interaction, then continue.");
     }
 
     toast(message) {
@@ -1906,7 +1939,11 @@
     paintGroupButtons() {
       const bar = this.ui && this.ui.groupButtons;
       if (!bar) return;
+      const many = this.book.groups.length > 6;
+      bar.hidden = many;
+      if (this.ui.groupPicker) this.ui.groupPicker.hidden = !many;
       bar.replaceChildren();
+      if (many) return;
       this.book.groups.forEach((group) => {
         const button = document.createElement("button");
         button.type = "button";
