@@ -85,9 +85,13 @@
     .scroll { flex: 1; overflow: auto; padding: 12px 16px 20px; }
     .section { margin: 0; color: #93a0b8; font-size: 12px; letter-spacing: 0; text-transform: none; font-weight: 400; }
     .section-row { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; }
-    .action-menu { position: fixed; z-index: 30; min-width: 200px; max-width: 280px; background: #1c2433; border: 1px solid #313b52; border-radius: 10px; padding: 6px; display: grid; gap: 2px; }
-    .action-menu button { min-height: 32px; width: 100%; text-align: left; font-size: 13px; }
-    .action-menu button.choice { color: #d5deea; padding-left: 18px; }
+    .action-menu { position: fixed; z-index: 30; min-width: 220px; max-width: 320px; background: #121826; color: #f7f9fc; border: 1px solid #4d5d7a; border-radius: 10px; padding: 6px; display: grid; gap: 4px; box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45); }
+    .action-menu button { min-height: 34px; width: 100%; text-align: left; font-size: 13px; color: #f7f9fc; background: #243044; border-color: #3d4e6b; }
+    .action-menu button:hover, .action-menu button:focus { color: #ffffff; background: #31425f; border-color: #8eb0ff; }
+    .action-menu .act { color: #ffffff; font-weight: 650; }
+    .action-menu .detail { color: #c5d4ee; font-weight: 500; }
+    .action-menu button.choice { color: #e7eefb; padding-left: 16px; }
+    .action-menu button.choice:hover { color: #ffffff; }
     .action-menu[hidden] { display: none; }
     .card { padding: 8px 10px; margin-bottom: 6px; background: #171d28; border: 1px solid #313b52; border-radius: 10px; }
     .card.compact { cursor: pointer; }
@@ -1806,7 +1810,13 @@
         if (items.length === 1) {
           const button = document.createElement("button");
           button.type = "button";
-          button.textContent = label + " · " + items[0].label;
+          const name = document.createElement("span");
+          name.className = "act";
+          name.textContent = label;
+          const detail = document.createElement("span");
+          detail.className = "detail";
+          detail.textContent = " · " + items[0].label;
+          button.append(name, detail);
           button.addEventListener("click", () => {
             this.closeActionMenu();
             run(items[0].value);
@@ -1816,7 +1826,10 @@
         }
         const button = document.createElement("button");
         button.type = "button";
-        button.textContent = label;
+        const name = document.createElement("span");
+        name.className = "act";
+        name.textContent = label;
+        button.appendChild(name);
         const list = document.createElement("div");
         list.hidden = true;
         items.forEach((item) => {
