@@ -1,3 +1,8 @@
+/*!
+ * Avaya Infinity Teams Directory
+ * Copyright (c) 2026 Bryan J. Miles. All rights reserved.
+ * Use requires the license shown in this element. See EULA.md.
+ */
 (function () {
   if (customElements.get("teams-directory")) return;
 
@@ -15,7 +20,40 @@
   const TOKEN_KEY = "infinity.teams-directory.graph.v1";
   const PRESENCE_KEY = "infinity.teams-directory.presence.v1";
   const PRESENCE_SCOPES = ["User.Read", "Presence.Read", "Presence.Read.All", "offline_access"];
-  const BUILD = "v65";
+  const BUILD = "v66";
+  const EULA_ID = "2026-10-06";
+  const EULA_KEY = "infinity.teams-directory.eula.v1";
+  const EULA_TEXT = [
+    "END USER LICENSE AGREEMENT",
+    "Avaya Infinity Teams Directory",
+    "Copyright © 2026 Bryan J. Miles. All rights reserved.",
+    "",
+    "This software, including the Teams Directory element, the directory store, and the accompanying documentation (the \"Software\"), is owned by Bryan J. Miles.",
+    "",
+    "1. License. If you accept this agreement, you receive a limited, non-exclusive, non-transferable license to use the Software inside your own Avaya Infinity deployment for your organization's internal contact-center operations.",
+    "",
+    "2. Consent required. You may not copy, reproduce, publish, distribute, sublicense, sell, rent, lease, or otherwise make the Software available to any other person or organization. You may not modify it or create derivative works from it. Any of those acts requires the prior written consent of Bryan J. Miles.",
+    "",
+    "3. No transfer of ownership. This license does not sell or transfer the Software. Copyright and all other rights stay with Bryan J. Miles.",
+    "",
+    "4. Acceptance. The Software does not run until this agreement is accepted. If you do not agree, do not use the Software and remove it from your systems.",
+    "",
+    "5. Termination. This license ends if you breach it. You must then stop using the Software and delete the copies you hold.",
+    "",
+    "6. No warranty. The Software is provided as is, without warranty of any kind. To the extent the law allows, Bryan J. Miles is not liable for lost calls, lost data, or other damages arising from its use.",
+    "",
+    "7. Governing law. This agreement is governed by the laws of the State of Washington, USA.",
+    "",
+    "By clicking I agree, you confirm that you have authority to accept this license for yourself or for your organization."
+  ].join("\n");
+  function eulaAccepted() {
+    try {
+      const saved = JSON.parse(localStorage.getItem(EULA_KEY) || "null");
+      return !!(saved && saved.id === EULA_ID && saved.accepted);
+    } catch {
+      return false;
+    }
+  }
   const STARTUP = [];
   let PREVIOUS_LOG = "";
   try {
@@ -55,7 +93,7 @@
     * { box-sizing: border-box; }
     button, input { font: inherit; color: inherit; }
     button { cursor: pointer; }
-    .app { height: 100%; display: flex; flex-direction: column; background: #10141c; color: #e7ecf5; font-family: "Segoe UI", "Avenir Next", "Trebuchet MS", sans-serif; }
+    .app { position: relative; height: 100%; display: flex; flex-direction: column; background: #10141c; color: #e7ecf5; font-family: "Segoe UI", "Avenir Next", "Trebuchet MS", sans-serif; }
     .top { padding: 14px 16px 10px; border-bottom: 1px solid #313b52; background: #171d28; }
     .title-row { display: flex; justify-content: flex-start; }
     .settings { position: relative; flex: none; width: max-content; }
@@ -159,6 +197,11 @@
     .editor[hidden] { display: none; }
     .note { color: #c5d0e0; font-size: 13px; margin: 0; white-space: pre-wrap; }
     .org { display: flex; justify-content: space-between; gap: 10px; align-items: center; }
+    .eula { position: absolute; inset: 0; z-index: 40; background: rgba(16, 20, 28, 0.96); display: flex; align-items: center; justify-content: center; padding: 16px; }
+    .eula[hidden] { display: none; }
+    .eula-card { width: min(640px, 100%); max-height: 100%; overflow: auto; background: #171d28; border: 1px solid #313b52; border-radius: 12px; padding: 16px; display: grid; gap: 10px; }
+    .eula-card h2 { margin: 0; font-size: 16px; }
+    .eula-body { margin: 0; white-space: pre-wrap; color: #d5dbe6; font: 13px/1.45 "Segoe UI", sans-serif; max-height: 320px; overflow: auto; background: #10141c; border: 1px solid #313b52; border-radius: 8px; padding: 10px; }
     @media (max-width: 640px) { .context { grid-template-columns: 1fr; } }
   `;
 
@@ -253,8 +296,18 @@
       }
       this.activeGroupId = this.book.defaultGroupId || (this.book.groups[0] && this.book.groups[0].id) || "";
       this.presenceReady = this.restorePresence();
+      this.licensed = eulaAccepted();
       this.renderShell();
       this.paintAuth();
+      if (!this.licensed) {
+        this.showEula(false);
+        this.setStatus("Accept the license to use this directory.", false);
+        return;
+      }
+      this.startWork();
+    }
+
+    startWork() {
       this.directoryReady.then(() => {
         if (!this.token) return;
         this.book = readBook(this.upn);
@@ -271,8 +324,10 @@
       if (this.token) this.setStatus("Signed in" + (this.upn ? " as " + this.upn : "") + ".", true);
       else this.setStatus("Not signed in. Click Sign in.", false);
       window.addEventListener("beforeunload", this.onLeave);
-      this.onHostMessage = (event) => this.handleHostEvent(event);
-      window.addEventListener("message", this.onHostMessage);
+      if (!this.onHostMessage) {
+        this.onHostMessage = (event) => this.handleHostEvent(event);
+        window.addEventListener("message", this.onHostMessage);
+      }
       startup("Listening for actions from the Infinity agent");
       this.renderLists();
       if (this.preview) {
@@ -281,7 +336,8 @@
         this.queueId = "care";
         this.interactionId = "int-1";
         this.fillContext();
-      } else {
+      } else if (!this.liveStarted) {
+        this.liveStarted = true;
         this.loadContext();
         this.contextTimer = setInterval(() => this.loadContext(), 20000);
         this.callStateTimer = setInterval(() => {
@@ -290,6 +346,26 @@
         }, 5000);
         this.presencePoll = setInterval(() => this.refreshPresence(), 15000);
       }
+    }
+
+    showEula(viewOnly) {
+      if (!this.ui || !this.ui.eula) return;
+      this.ui.eulaText.textContent = EULA_TEXT;
+      this.ui.eulaAccept.hidden = !!viewOnly;
+      this.ui.eulaDecline.hidden = !!viewOnly;
+      this.ui.eulaClose.hidden = !viewOnly;
+      this.ui.eulaStatus.textContent = viewOnly ? "Accepted for this browser." : "";
+      this.ui.eula.hidden = false;
+    }
+
+    acceptEula() {
+      try {
+        localStorage.setItem(EULA_KEY, JSON.stringify({ id: EULA_ID, accepted: true, at: new Date().toISOString() }));
+      } catch { /* the next open will ask again */ }
+      this.licensed = true;
+      this.ui.eula.hidden = true;
+      startup("License accepted");
+      this.startWork();
     }
 
     disconnectedCallback() {
@@ -323,7 +399,8 @@
                 <button type="button" data-import>Restore config</button>
                 <button type="button" data-log-download>Download startup log</button>
                 <button type="button" data-log-email>Email startup log</button>
-                <div class="version">teams-directory.js ${BUILD}</div>
+                <button type="button" data-license>License</button>
+                <div class="version">teams-directory.js ${BUILD} · © Bryan J. Miles</div>
               </div>
             </div>
           </div>
@@ -427,6 +504,18 @@
         </div>
         <div class="scroll" data-list></div>
         <p class="toast" data-toast hidden></p>
+        <div class="eula" data-eula hidden>
+          <div class="eula-card">
+            <h2>License agreement</h2>
+            <div class="eula-body" data-eula-text></div>
+            <div class="row">
+              <button class="primary" type="button" data-eula-accept>I agree</button>
+              <button type="button" data-eula-decline>I do not agree</button>
+              <button type="button" data-eula-close hidden>Close</button>
+            </div>
+            <p class="status" data-eula-status></p>
+          </div>
+        </div>
       `;
       this.shadowRoot.replaceChildren(style, app);
       this.ui = {
@@ -476,6 +565,12 @@
         dispositionText: app.querySelector("[data-disposition-text]"),
         wrapNotes: app.querySelector("[data-call-note]"),
         actionLogView: app.querySelector("[data-action-log]"),
+        eula: app.querySelector("[data-eula]"),
+        eulaText: app.querySelector("[data-eula-text]"),
+        eulaAccept: app.querySelector("[data-eula-accept]"),
+        eulaDecline: app.querySelector("[data-eula-decline]"),
+        eulaClose: app.querySelector("[data-eula-close]"),
+        eulaStatus: app.querySelector("[data-eula-status]"),
         callNotes: app.querySelector("[data-call-notes]"),
       };
       this.ui.groups.addEventListener("change", () => this.selectGroup(this.ui.groups.value));
@@ -506,6 +601,12 @@
       app.querySelector("[data-import]").addEventListener("click", () => { closeSettings(); app.querySelector("[data-import-file]").click(); });
       app.querySelector("[data-log-download]").addEventListener("click", () => { closeSettings(); this.downloadStartupLog(); });
       app.querySelector("[data-log-email]").addEventListener("click", () => { closeSettings(); this.emailStartupLog(); });
+      app.querySelector("[data-license]").addEventListener("click", () => { closeSettings(); this.showEula(true); });
+      app.querySelector("[data-eula-accept]").addEventListener("click", () => this.acceptEula());
+      app.querySelector("[data-eula-decline]").addEventListener("click", () => {
+        this.ui.eulaStatus.textContent = "The directory stays closed until this license is accepted.";
+      });
+      app.querySelector("[data-eula-close]").addEventListener("click", () => { this.ui.eula.hidden = true; });
       app.querySelector("[data-import-file]").addEventListener("change", (event) => {
         const file = event.target.files && event.target.files[0];
         event.target.value = "";

@@ -8,3 +8,5 @@ Teams Directory element for the Avaya Infinity desktop, and the container that s
 | `directory-service/` | One container. Let's Encrypt on port 443, SQLite on a volume. See its README. |
 
 Setup for an Infinity administrator is in [INFINITY-SETUP.md](INFINITY-SETUP.md).
+
+Use of this software requires acceptance of the [End User License Agreement](EULA.md). Copyright © 2026 Bryan J. Miles. All rights reserved. Copying or redistribution requires prior written consent.
