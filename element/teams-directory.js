@@ -20,7 +20,7 @@
   const TOKEN_KEY = "infinity.teams-directory.graph.v1";
   const PRESENCE_KEY = "infinity.teams-directory.presence.v1";
   const PRESENCE_SCOPES = ["User.Read", "Presence.Read", "Presence.Read.All", "offline_access"];
-  const BUILD = "v66";
+  const BUILD = "v67";
   const EULA_ID = "2026-10-06";
   const EULA_KEY = "infinity.teams-directory.eula.v1";
   const EULA_TEXT = [
@@ -89,11 +89,11 @@
   }
 
   const CSS = `
-    :host { display: block; height: 100%; min-height: 280px; color-scheme: dark; }
+    :host { display: block; height: 100%; min-height: 100vh; min-height: 100dvh; color-scheme: dark; }
     * { box-sizing: border-box; }
     button, input { font: inherit; color: inherit; }
     button { cursor: pointer; }
-    .app { position: relative; height: 100%; display: flex; flex-direction: column; background: #10141c; color: #e7ecf5; font-family: "Segoe UI", "Avenir Next", "Trebuchet MS", sans-serif; }
+    .app { position: relative; height: 100%; min-height: inherit; display: flex; flex-direction: column; overflow: hidden; background: #10141c; color: #e7ecf5; font-family: "Segoe UI", "Avenir Next", "Trebuchet MS", sans-serif; }
     .top { padding: 14px 16px 10px; border-bottom: 1px solid #313b52; background: #171d28; }
     .title-row { display: flex; justify-content: flex-start; }
     .settings { position: relative; flex: none; width: max-content; }
@@ -197,11 +197,12 @@
     .editor[hidden] { display: none; }
     .note { color: #c5d0e0; font-size: 13px; margin: 0; white-space: pre-wrap; }
     .org { display: flex; justify-content: space-between; gap: 10px; align-items: center; }
-    .eula { position: absolute; inset: 0; z-index: 40; background: rgba(16, 20, 28, 0.96); display: flex; align-items: center; justify-content: center; padding: 16px; }
+    .eula { position: absolute; inset: 0; z-index: 40; background: #10141c; display: flex; flex-direction: column; padding: 16px; overflow: hidden; }
     .eula[hidden] { display: none; }
-    .eula-card { width: min(640px, 100%); max-height: 100%; overflow: auto; background: #171d28; border: 1px solid #313b52; border-radius: 12px; padding: 16px; display: grid; gap: 10px; }
-    .eula-card h2 { margin: 0; font-size: 16px; }
-    .eula-body { margin: 0; white-space: pre-wrap; color: #d5dbe6; font: 13px/1.45 "Segoe UI", sans-serif; max-height: 320px; overflow: auto; background: #10141c; border: 1px solid #313b52; border-radius: 8px; padding: 10px; }
+    .eula-card { width: min(720px, 100%); flex: 1 1 auto; min-height: 0; max-height: 100%; margin: 0 auto; overflow: hidden; background: #171d28; border: 1px solid #313b52; border-radius: 12px; padding: 16px; display: flex; flex-direction: column; gap: 10px; }
+    .eula-card h2 { margin: 0; font-size: 16px; flex: none; }
+    .eula-body { flex: 1 1 auto; min-height: 0; margin: 0; white-space: pre-wrap; color: #d5dbe6; font: 13px/1.45 "Segoe UI", sans-serif; overflow: auto; background: #10141c; border: 1px solid #313b52; border-radius: 8px; padding: 10px; }
+    .eula-card .row, .eula-card .status { flex: none; margin: 0; }
     @media (max-width: 640px) { .context { grid-template-columns: 1fr; } }
   `;
 
