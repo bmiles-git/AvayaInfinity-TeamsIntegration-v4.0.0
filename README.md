@@ -1,12 +1,116 @@
-# Avaya Infinity Teams Integration 3.0.0
+# Avaya Infinity Teams Directory
 
-Teams Directory element for the Avaya Infinity desktop, and the container that stores shared number corrections, public notes, private notes, and each agent's groups.
+Teams Directory is a custom element for the Avaya Infinity agent desktop. Agents search the Teams directory, see presence, and place, transfer, consult, and conference calls without leaving the element. A separate container stores shared number corrections, the public note, each agent's private note, and that agent's groups.
+
+Use of this software requires acceptance of the [End User License Agreement](EULA.md). Copyright © 2026 Bryan J. Miles. All rights reserved. Copying or redistribution requires prior written consent.
 
 | Path | What it is |
 |---|---|
-| `element/teams-directory.js` | Upload this file in Infinity Administration. Name the element Teams Directory. Element id `teams-directory`. |
-| `directory-service/` | One container. Let's Encrypt on port 443, SQLite on a volume. See its README. |
+| `element/teams-directory.js` | The file you upload in Infinity Administration |
+| `directory-service/` | The store. One container, HTTPS on port 443, SQLite on a volume |
+| [INFINITY-SETUP.md](INFINITY-SETUP.md) | The same setup, written as an administrator checklist |
 
-Setup for an Infinity administrator is in [INFINITY-SETUP.md](INFINITY-SETUP.md).
+Agents do not enter a server address. They accept the license once in that browser, then sign in with the Entra account they already use for Teams in Infinity.
 
-Use of this software requires acceptance of the [End User License Agreement](EULA.md). Copyright © 2026 Bryan J. Miles. All rights reserved. Copying or redistribution requires prior written consent.
+## Setup
+
+### 1. Directory store
+
+On the host that will keep the notes:
+
+1. Copy `directory-service/.env.example` to `directory-service/.env`.
+2. Fill in the variables in the table below.
+3. Create a DNS A record from `FQDN` to `PUBLIC_IP`.
+4. Open TCP 80 and TCP 443 to that host. Port 80 is only the certificate check and the redirect to 443. The directory is not published on 8080.
+5. From `directory-service/`, run:
+
+```bash
+docker compose up -d --build
+```
+
+The container exits if `FQDN` does not resolve to `PUBLIC_IP` yet. When it stays up, `https://FQDN/health` returns `{"ok": true}`.
+
+Certificates and `directory.db` stay on the `directory-data` volume. A restart does not request a new certificate and does not wipe notes.
+
+### 2. Infinity element
+
+In Infinity Administration:
+
+1. Create an element and upload `element/teams-directory.js`.
+2. Name it **Teams Directory**. Element id `teams-directory`.
+3. Make it an **application** element, not an interaction-only element. Agents need it when no call is active. An active call is still used when one exists.
+4. Add the custom property `storeUrl`. See the table below.
+5. Assign the element to the agents or teams who should see it. It appears with the other applications on the left side of the desktop.
+
+`storeUrl` is read when the element loads. After you change it, the agent refreshes the desktop.
+
+### 3. First time an agent opens it
+
+1. Open **Teams Directory**.
+2. Accept the license. That acceptance is stored in a cookie for one year in that browser. It is not asked again unless the cookie is cleared or the license text changes.
+3. Allow popups for the Infinity site. Sign-in opens a Microsoft window.
+4. Click **Sign in** and use the same Entra account they already use for Teams in Infinity.
+5. Their department is loaded as the landing group when the directory returns one.
+
+Presence uses that same sign-in when the account is allowed to read presence. If Microsoft refuses presence, the element says so and offers a second sign-in. That second account is saved in the browser and is only used for presence. Directory search and calls still work without it.
+
+## Configuration
+
+### Directory store (`.env`)
+
+Set these in `directory-service/.env` before `docker compose up`.
+
+| Variable | Required | What to set |
+|---|---|---|
+| `PUBLIC_IP` | Yes | Public IPv4 address of the host. The container checks that `FQDN` resolves to this address before it stays up. |
+| `FQDN` | Yes | DNS name agents' browsers will use, such as `directory.example.com`. No `https://` and no path. |
+| `ACME_EMAIL` | Yes | Address Let's Encrypt uses for certificate expiry notices. |
+| `TENANT_ID` | No | Entra tenant id. Default is the tenant already used by this Infinity instance, ``. Change it only when this deployment uses a different tenant. The store rejects a token from another tenant. |
+| `LOG_LEVEL` | No | Passed into the container. Default `info`. The service does not read it. Leave it. |
+
+`DATA_DIR` is set by the container to `/app/data` and is the folder on the volume that holds `directory.db`. Do not put it in `.env`.
+
+The store checks the agent's existing Teams token with `GET https://graph.microsoft.com/v1.0/me`. It does not store the token. Notes are keyed by the Entra object id, so a renamed username still matches.
+
+### Infinity custom property
+
+Set this on the element. Agents never type it.
+
+| Name | Accepted names | Value |
+|---|---|---|
+| `storeUrl` | `storeUrl`, `store-url`, `apiEndpoint`, `api-endpoint`, `directoryStore`, `directory-store` | `https://FQDN` with no port and no path. Example: `https://directory.example.com` |
+
+The element calls `https://FQDN/api/directory`.
+
+### Values in `element/teams-directory.js`
+
+Change these only when the element is moved to a different Infinity host or a different Entra tenant. Then upload the file again.
+
+| Constant | Current value | When to change it |
+|---|---|---|
+| `CLIENT_ID` | `` | Leave this. It is the directory application Infinity is already registered with. Do not create a second app unless presence is refused and you were given a different registration that has `Presence.Read.All`. |
+| `TENANT_ID` | `` | Change it to match `TENANT_ID` in `.env` if this deployment uses another tenant. |
+| `REDIRECT_URI` | `https://infinity.example.com/app/agent/redirect.html` | On another Infinity host, set this to that host's `/app/agent/redirect.html`. |
+| `SCOPES` | `User.Read`, `User.ReadBasic.All`, `Directory.Read.All`, `openid`, `profile`, `offline_access` | Leave these. They are the directory sign-in. |
+| `PRESENCE_SCOPES` | `User.Read`, `Presence.Read`, `Presence.Read.All`, `offline_access` | Leave these. They are used only for the optional presence sign-in. |
+| `MAX` | `100` | Maximum contacts loaded for a search or a group. Leave it unless you have a reason to show fewer. |
+
+`AUTHORITY` is built from `TENANT_ID`. Do not edit it separately.
+
+### What is stored where
+
+| Item | Kept in |
+|---|---|
+| Corrected phone numbers and the public note | Directory store. Every agent who can sign in sees them |
+| Private note, groups, and the landing group | Directory store, for that Entra user only. A copy of the groups stays in the browser so the page still opens if the store is briefly down |
+| License acceptance | A cookie named `teams-directory-eula` for one year, plus a copy in the browser database |
+| Microsoft tokens | The browser only. The store checks the token and does not save it |
+| Config download | A file the agent saves from the gear menu. Use it when a PC is replaced and the store is not available. Restore does not require the same username |
+
+## Calls
+
+Call, Transfer, Consult, and Conference use the active queue or interaction when the agent already has one. If none is selected, a **Call from** line opens so they can choose, then continue.
+
+Transfer and Conference put the first caller on hold and dial the second person. **Complete transfer**, **Complete conference**, and **Cancel consult** appear on the call bar. Numbers are dialed as E.164. A short number marked as an extension is dialed as an extension.
+
+Wrap-up opens when Infinity says the call is in wrap-up, or after **End call** succeeds. A completed transfer leaves the call bar. A conference stays on the call until Infinity says that interaction ended.

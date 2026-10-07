@@ -1,5 +1,7 @@
 # Setting up Teams Directory in Avaya Infinity
 
+The variable list, store settings, and element constants are in [README.md](README.md). This page is the short administrator checklist.
+
 This is the administrator setup. Agents do not enter a server address. They sign in once inside the element.
 
 You need two pieces:
