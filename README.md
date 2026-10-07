@@ -1,6 +1,26 @@
 # Avaya Infinity Teams Directory
 
-Teams Directory is a custom element for the Avaya Infinity agent desktop. Agents search the Teams directory, see presence, and place, transfer, consult, and conference calls without leaving the element. A separate container stores shared number corrections, the public note, each agent's private note, and that agent's groups.
+This is the setup file for the repository. It is at the root, next to `element/` and `directory-service/`.
+
+## The variable that writes changes to the directory
+
+Set this custom property on the Teams Directory element in Infinity Administration. This is the link the element uses when it saves a corrected number, a public note, a private note, or a group.
+
+| Infinity property | Value |
+|---|---|
+| `storeUrl` | `https://FQDN` |
+
+`FQDN` is the name in `directory-service/.env`. No port. No path. Example: `https://directory.example.com`.
+
+The element also accepts the same value under `store-url`, `apiEndpoint`, `api-endpoint`, `directoryStore`, or `directory-store`. Use `storeUrl`.
+
+If `storeUrl` is empty, those changes stay in the agent's browser. They are not written to the directory. Agents do not type this address. After you change the property, the agent refreshes the desktop.
+
+The element writes to `https://FQDN/api/directory`.
+
+## What this is
+
+Teams Directory is a custom element for the Avaya Infinity agent desktop. Agents search the Teams directory, see presence, and place, transfer, consult, and conference calls without leaving the element. The `directory-service/` container stores the shared number corrections, the public note, each agent's private note, and that agent's groups.
 
 Use of this software requires acceptance of the [End User License Agreement](EULA.md). Copyright © 2026 Bryan J. Miles. All rights reserved. Copying or redistribution requires prior written consent.
 
@@ -8,9 +28,9 @@ Use of this software requires acceptance of the [End User License Agreement](EUL
 |---|---|
 | `element/teams-directory.js` | The file you upload in Infinity Administration |
 | `directory-service/` | The store. One container, HTTPS on port 443, SQLite on a volume |
-| [INFINITY-SETUP.md](INFINITY-SETUP.md) | The same setup, written as an administrator checklist |
+| [INFINITY-SETUP.md](INFINITY-SETUP.md) | The same setup, written as a short checklist |
 
-Agents do not enter a server address. They accept the license once in that browser, then sign in with the Entra account they already use for Teams in Infinity.
+Agents accept the license once in that browser, then sign in with the Entra account they already use for Teams in Infinity.
 
 ## Setup
 
@@ -39,10 +59,8 @@ In Infinity Administration:
 1. Create an element and upload `element/teams-directory.js`.
 2. Name it **Teams Directory**. Element id `teams-directory`.
 3. Make it an **application** element, not an interaction-only element. Agents need it when no call is active. An active call is still used when one exists.
-4. Add the custom property `storeUrl`. See the table below.
+4. Add the custom property `storeUrl`, as shown at the top of this file.
 5. Assign the element to the agents or teams who should see it. It appears with the other applications on the left side of the desktop.
-
-`storeUrl` is read when the element loads. After you change it, the agent refreshes the desktop.
 
 ### 3. First time an agent opens it
 
@@ -63,7 +81,7 @@ Set these in `directory-service/.env` before `docker compose up`.
 | Variable | Required | What to set |
 |---|---|---|
 | `PUBLIC_IP` | Yes | Public IPv4 address of the host. The container checks that `FQDN` resolves to this address before it stays up. |
-| `FQDN` | Yes | DNS name agents' browsers will use, such as `directory.example.com`. No `https://` and no path. |
+| `FQDN` | Yes | DNS name agents' browsers will use, such as `directory.example.com`. No `https://` and no path. This becomes the host in `storeUrl`. |
 | `ACME_EMAIL` | Yes | Address Let's Encrypt uses for certificate expiry notices. |
 | `TENANT_ID` | No | Entra tenant id. Default is the tenant already used by this Infinity instance, ``. Change it only when this deployment uses a different tenant. The store rejects a token from another tenant. |
 | `LOG_LEVEL` | No | Passed into the container. Default `info`. The service does not read it. Leave it. |
@@ -72,19 +90,9 @@ Set these in `directory-service/.env` before `docker compose up`.
 
 The store checks the agent's existing Teams token with `GET https://graph.microsoft.com/v1.0/me`. It does not store the token. Notes are keyed by the Entra object id, so a renamed username still matches.
 
-### Infinity custom property
-
-Set this on the element. Agents never type it.
-
-| Name | Accepted names | Value |
-|---|---|---|
-| `storeUrl` | `storeUrl`, `store-url`, `apiEndpoint`, `api-endpoint`, `directoryStore`, `directory-store` | `https://FQDN` with no port and no path. Example: `https://directory.example.com` |
-
-The element calls `https://FQDN/api/directory`.
-
 ### Values in `element/teams-directory.js`
 
-Change these only when the element is moved to a different Infinity host or a different Entra tenant. Then upload the file again.
+Change these only when the element is moved to a different Infinity host or a different Entra tenant. Then upload the file again. Do not put the directory link here. The directory link is the Infinity property `storeUrl`.
 
 | Constant | Current value | When to change it |
 |---|---|---|
@@ -101,8 +109,8 @@ Change these only when the element is moved to a different Infinity host or a di
 
 | Item | Kept in |
 |---|---|
-| Corrected phone numbers and the public note | Directory store. Every agent who can sign in sees them |
-| Private note, groups, and the landing group | Directory store, for that Entra user only. A copy of the groups stays in the browser so the page still opens if the store is briefly down |
+| Corrected phone numbers and the public note | Directory store, when `storeUrl` is set. Every agent who can sign in sees them |
+| Private note, groups, and the landing group | Directory store, for that Entra user only, when `storeUrl` is set. A copy of the groups stays in the browser so the page still opens if the store is briefly down |
 | License acceptance | A cookie named `teams-directory-eula` for one year, plus a copy in the browser database |
 | Microsoft tokens | The browser only. The store checks the token and does not save it |
 | Config download | A file the agent saves from the gear menu. Use it when a PC is replaced and the store is not available. Restore does not require the same username |
