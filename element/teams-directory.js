@@ -20,7 +20,7 @@
   const TOKEN_KEY = "infinity.teams-directory.graph.v1";
   const PRESENCE_KEY = "infinity.teams-directory.presence.v1";
   const PRESENCE_SCOPES = ["User.Read", "Presence.Read", "Presence.Read.All", "offline_access"];
-  const BUILD = "v67";
+  const BUILD = "v68";
   const EULA_ID = "2026-10-06";
   const EULA_KEY = "infinity.teams-directory.eula.v1";
   const EULA_TEXT = [
@@ -46,13 +46,28 @@
     "",
     "By clicking I agree, you confirm that you have authority to accept this license for yourself or for your organization."
   ].join("\n");
+  function eulaCookie() {
+    const parts = ("; " + document.cookie).split("; teams-directory-eula=");
+    if (parts.length < 2) return "";
+    return decodeURIComponent(parts.pop().split(";").shift() || "");
+  }
   function eulaAccepted() {
     try {
+      if (eulaCookie() === EULA_ID) return true;
       const saved = JSON.parse(localStorage.getItem(EULA_KEY) || "null");
       return !!(saved && saved.id === EULA_ID && saved.accepted);
     } catch {
       return false;
     }
+  }
+  function rememberEula() {
+    const record = { id: EULA_ID, accepted: true, at: new Date().toISOString() };
+    const secure = location.protocol === "https:" ? "; Secure" : "";
+    try {
+      document.cookie = "teams-directory-eula=" + encodeURIComponent(EULA_ID) + "; Max-Age=31536000; Path=/; SameSite=Lax" + secure;
+    } catch { /* ignore */ }
+    try { localStorage.setItem(EULA_KEY, JSON.stringify(record)); } catch { /* ignore */ }
+    idbSet(EULA_KEY, record);
   }
   const STARTUP = [];
   let PREVIOUS_LOG = "";
@@ -300,12 +315,20 @@
       this.licensed = eulaAccepted();
       this.renderShell();
       this.paintAuth();
-      if (!this.licensed) {
-        this.showEula(false);
-        this.setStatus("Accept the license to use this directory.", false);
+      if (this.licensed) {
+        this.startWork();
         return;
       }
-      this.startWork();
+      idbGet(EULA_KEY).then((saved) => {
+        if (saved && saved.id === EULA_ID && saved.accepted) {
+          rememberEula();
+          this.licensed = true;
+          this.startWork();
+          return;
+        }
+        this.showEula(false);
+        this.setStatus("Accept the license to use this directory.", false);
+      });
     }
 
     startWork() {
@@ -360,9 +383,7 @@
     }
 
     acceptEula() {
-      try {
-        localStorage.setItem(EULA_KEY, JSON.stringify({ id: EULA_ID, accepted: true, at: new Date().toISOString() }));
-      } catch { /* the next open will ask again */ }
+      rememberEula();
       this.licensed = true;
       this.ui.eula.hidden = true;
       startup("License accepted");
