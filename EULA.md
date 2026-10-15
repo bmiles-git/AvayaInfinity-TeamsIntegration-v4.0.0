@@ -12,12 +12,10 @@ This software, including the Teams Directory element, the directory store, and t
 
 3. No transfer of ownership. This license does not sell or transfer the Software. Copyright and all other rights stay with Bryan J. Miles.
 
-4. Acceptance. The Software does not run until this agreement is accepted. If you do not agree, do not use the Software and remove it from your systems.
+4. The license is available from Settings in the element. Use of the Software is subject to this agreement.
 
 5. Termination. This license ends if you breach it. You must then stop using the Software and delete the copies you hold.
 
 6. No warranty. The Software is provided as is, without warranty of any kind. To the extent the law allows, Bryan J. Miles is not liable for lost calls, lost data, or other damages arising from its use.
 
 7. Governing law. This agreement is governed by the laws of the State of Washington, USA.
-
-By accepting, you confirm that you have authority to accept this license for yourself or for your organization.

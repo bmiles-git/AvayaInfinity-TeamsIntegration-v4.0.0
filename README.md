@@ -90,11 +90,10 @@ Change these only when the element is moved to a different Infinity host or a di
 
 ## 3. First time an agent opens it
 
-1. Open **Teams Directory**.
-2. Accept the license. That acceptance is stored in a cookie named `teams-directory-eula` for one year in that browser. It is not asked again unless the cookie is cleared or the license text changes.
-3. Allow popups for the Infinity site. Sign-in opens a Microsoft window.
-4. Click **Sign in** and use the same Entra account they already use for Teams in Infinity.
-5. Their department is loaded as the landing group when the directory returns one.
+1. Open **Teams Directory**. The license is not shown at startup. It is under Settings, then License.
+2. Allow popups for the Infinity site. Sign-in opens a Microsoft window.
+3. Click **Sign in** and use the same Entra account they already use for Teams in Infinity.
+4. Their department is loaded as the landing group when the directory returns one.
 
 Presence uses that same sign-in when the account is allowed to read presence. If Microsoft refuses presence, the element says so and offers a second sign-in. That second account is saved in the browser and is only used for presence. Directory search and calls still work without it.
 
@@ -104,7 +103,7 @@ Presence uses that same sign-in when the account is allowed to read presence. If
 |---|---|
 | Corrected phone numbers and the public note | Directory store, when `storeUrl` is set. Every agent who can sign in sees them. |
 | Private note, groups, and the landing group | Directory store, for that Entra user only, when `storeUrl` is set. A copy of the groups stays in the browser so the page still opens if the store is briefly down. |
-| License acceptance | Cookie `teams-directory-eula` for one year, plus a copy in the browser database. |
+| License | Settings, under **License**. It does not block the directory. |
 | Microsoft tokens | The browser only. The store checks the token and does not save it. |
 | Config download | A file the agent saves from the gear menu. Use it when a PC is replaced and the store is not available. Restore does not require the same username. |
 
