@@ -20,7 +20,8 @@
   const TOKEN_KEY = "infinity.teams-directory.graph.v1";
   const PRESENCE_KEY = "infinity.teams-directory.presence.v1";
   const PRESENCE_SCOPES = ["User.Read", "Presence.Read", "Presence.Read.All", "offline_access"];
-  const BUILD = "v69";
+  const BUILD = "v70";
+  const BUILD_ID = "82bf665c400494f86281bdff76467654548c15c507e406fbba327d78282eed8f";
   const EULA_TEXT = [
     "END USER LICENSE AGREEMENT",
     "Avaya Infinity Teams Directory",
@@ -57,6 +58,7 @@
     } catch { /* ignore */ }
   }
   startup("Script loaded");
+  startup("build " + BUILD + "." + BUILD_ID);
   window.addEventListener("error", (event) => {
     startup("Error: " + (event && event.message ? event.message : "unknown") + (event && event.filename ? " at " + event.filename + ":" + event.lineno : ""));
   });
@@ -369,7 +371,7 @@
                 <button type="button" data-log-download>Download startup log</button>
                 <button type="button" data-log-email>Email startup log</button>
                 <button type="button" data-license>License</button>
-                <div class="version">teams-directory.js ${BUILD} · © Bryan J. Miles</div>
+                <div class="version">teams-directory.js ${BUILD}.${BUILD_ID.slice(0, 7)}</div>
               </div>
             </div>
           </div>
