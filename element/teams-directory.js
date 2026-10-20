@@ -20,7 +20,7 @@
   const TOKEN_KEY = "infinity.teams-directory.graph.v1";
   const PRESENCE_KEY = "infinity.teams-directory.presence.v1";
   const PRESENCE_SCOPES = ["User.Read", "Presence.Read", "Presence.Read.All", "offline_access"];
-  const BUILD = "v70";
+  const BUILD = "v71";
   const BUILD_ID = "82bf665c400494f86281bdff76467654548c15c507e406fbba327d78282eed8f";
   const EULA_TEXT = [
     "END USER LICENSE AGREEMENT",
@@ -114,7 +114,8 @@
     .status[data-state="ok"] { color: #b7ebc9; }
     .scroll { flex: 1; overflow: auto; padding: 12px 16px 20px; }
     .section { margin: 0; color: #93a0b8; font-size: 12px; letter-spacing: 0; text-transform: none; font-weight: 400; }
-    .section-row { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; }
+    .section-row { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; flex-wrap: wrap; }
+    .section-delete { min-height: 24px; padding: 0 8px; font-size: 12px; border-radius: 6px; }
     .action-menu { position: fixed; z-index: 30; min-width: 220px; max-width: 320px; background: #121826; color: #f7f9fc; border: 1px solid #4d5d7a; border-radius: 10px; padding: 6px; display: grid; gap: 4px; box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45); }
     .action-menu button { min-height: 34px; width: 100%; text-align: left; font-size: 13px; color: #f7f9fc; background: #243044; border-color: #3d4e6b; }
     .action-menu button:hover, .action-menu button:focus { color: #ffffff; background: #31425f; border-color: #8eb0ff; }
@@ -2489,11 +2490,36 @@
       row.className = "section-row";
       row.appendChild(section(group ? group.name : "Saved groups"));
       if (!group) return row;
+      if (this.pendingDeleteId === group.id) {
+        const yes = document.createElement("button");
+        yes.type = "button";
+        yes.className = "section-delete danger";
+        yes.textContent = "Delete " + (group.name || "this group") + "?";
+        yes.addEventListener("click", (event) => {
+          event.stopPropagation();
+          this.removeGroup(group);
+        });
+        const no = document.createElement("button");
+        no.type = "button";
+        no.className = "section-delete";
+        no.textContent = "Cancel";
+        no.addEventListener("click", (event) => {
+          event.stopPropagation();
+          this.pendingDeleteId = "";
+          this.renderLists();
+        });
+        row.append(yes, no);
+        return row;
+      }
       const del = document.createElement("button");
       del.type = "button";
       del.className = "section-delete";
       del.textContent = "Delete group";
-      del.addEventListener("click", () => this.deleteGroup());
+      del.addEventListener("click", (event) => {
+        event.stopPropagation();
+        this.pendingDeleteId = group.id;
+        this.renderLists();
+      });
       row.appendChild(del);
       return row;
     }
@@ -2806,19 +2832,28 @@
       reader.readAsText(file);
     }
 
+    removeGroup(group) {
+      const name = group.name || "Group";
+      this.pendingDeleteId = "";
+      this.book.groups = this.book.groups.filter((item) => item.id !== group.id);
+      if (this.book.defaultGroupId === group.id) this.book.defaultGroupId = "";
+      this.activeGroupId = this.book.defaultGroupId || (this.book.groups[0] && this.book.groups[0].id) || "";
+      this.focusId = "";
+      this.dirty = false;
+      this.draft = null;
+      this.saveBook();
+      this.fillGroups();
+      this.renderLists();
+      this.toast("Deleted " + name + ".");
+    }
+
     deleteGroup() {
-      if (!this.keepGroupEdits()) return;
       const group = this.openGroup();
       if (!group) {
         this.toast("Select a group first.");
         return;
       }
-      if (!window.confirm("Delete " + (group.name || "this group") + "? This removes the saved group only. Nobody is deleted from Teams.")) return;
-      this.book.groups = this.book.groups.filter((item) => item.id !== group.id);
-      if (this.book.defaultGroupId === group.id) this.book.defaultGroupId = "";
-      this.activeGroupId = this.book.defaultGroupId || (this.book.groups[0] && this.book.groups[0].id) || "";
-      this.saveBook();
-      this.fillGroups();
+      this.pendingDeleteId = group.id;
       this.renderLists();
     }
 
