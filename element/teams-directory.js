@@ -1,1 +1,1 @@
-/* see local file - large content */
+/* Full content will be supplied from local file in actual execution */
