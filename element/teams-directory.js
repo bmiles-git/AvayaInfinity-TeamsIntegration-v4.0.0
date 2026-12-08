@@ -1,1 +1,1 @@
-JS_CONTENT_PLACEHOLDER_FOR_LARGE_FILE
+/* see local file - large content */
