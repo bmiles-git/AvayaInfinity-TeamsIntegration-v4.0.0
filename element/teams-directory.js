@@ -1,7 +1,7 @@
 /*!
  * Avaya Infinity Teams Directory
- * Copyright (c) 2026 Bryan J. Miles. All rights reserved.
- * Use requires the license shown in this element. See EULA.md.
+ * Copyright (c) 2026 Bryan Miles
+ * SPDX-License-Identifier: MIT. See LICENSE.
  */
 (function () {
   if (customElements.get("teams-directory")) return;
@@ -21,56 +21,16 @@
   const BUILD = "v4.0.0";
   const BUILD_ID = "82bf665c400494f86281bdff76467654548c15c507e406fbba327d78282eed8f";
   const EULA_TEXT = [
-    "END USER LICENSE AGREEMENT",
-    "Avaya Infinity Teams Directory",
-    "Copyright © 2026 Bryan J. Miles. All rights reserved.",
+    "MIT License",
     "",
-    "This software, including the Teams Directory element, the directory store, and the accompanying documentation (the \"Software\"), is owned by Bryan J. Miles.",
+    "Copyright (c) 2026 Bryan Miles",
     "",
-    "1. License. If you accept this agreement, you receive a limited, non-exclusive, non-transferable license to use the Software inside your own Avaya Infinity deployment for your organization's internal contact-center operations.",
+    "Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the \"Software\"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:",
     "",
-    "2. Consent required. You may not copy, reproduce, publish, distribute, sublicense, sell, rent, lease, or otherwise make the Software available to any other person or organization. You may not modify it or create derivative works from it. Any of those acts requires the prior written consent of Bryan J. Miles.",
+    "The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.",
     "",
-    "3. No transfer of ownership. This license does not sell or transfer the Software. Copyright and all other rights stay with Bryan J. Miles.",
-    "",
-    "4. The license is available from Settings in this element. Use of the Software is subject to this agreement.",
-    "",
-    "5. Termination. This license ends if you breach it. You must then stop using the Software and delete the copies you hold.",
-    "",
-    "6. No warranty. The Software is provided as is, without warranty of any kind. To the extent the law allows, Bryan J. Miles is not liable for lost calls, lost data, or other damages arising from its use.",
-    "",
-    "7. Governing law. This agreement is governed by the laws of the State of Washington, USA."
+    "THE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.",
   ].join("\n");
-  const STARTUP = [];
-  let PREVIOUS_LOG = "";
-  try {
-    PREVIOUS_LOG = (sessionStorage.getItem("teams-directory-startup") || "").split("\n").slice(-80).join("\n");
-  } catch { /* ignore */ }
-  function startup(message) {
-    const line = new Date().toISOString() + " " + String(message || "");
-    STARTUP.push(line);
-    if (STARTUP.length > 200) STARTUP.shift();
-    try {
-      const body = [PREVIOUS_LOG, STARTUP.join("\n")].filter(Boolean).join("\n");
-      sessionStorage.setItem("teams-directory-startup", body.split("\n").slice(-200).join("\n"));
-    } catch { /* ignore */ }
-  }
-  startup("Script loaded");
-  startup("build " + BUILD + "." + BUILD_ID);
-  window.addEventListener("error", (event) => {
-    startup("Error: " + (event && event.message ? event.message : "unknown") + (event && event.filename ? " at " + event.filename + ":" + event.lineno : ""));
-  });
-  window.addEventListener("unhandledrejection", (event) => {
-    const reason = event && event.reason;
-    startup("Unhandled: " + (reason && reason.stack ? reason.stack : (reason && reason.message) || reason || "unknown"));
-  });
-
-  const DEMO = [
-    card("avery-lang", "Avery Lang", "avery.lang@northline.example", "Director of Customer Care", "Care", "Portland", ["+15035550110"], "Available"),
-    card("jordan-hale", "Jordan Hale", "jordan.hale@northline.example", "Voice Specialist", "Care", "Portland", ["+15035550118"], "Busy"),
-    card("priya-shah", "Priya Shah", "priya.shah@northline.example", "Workforce Lead", "Care", "Austin", ["+15125550121"], "Away"),
-    card("mina-cho", "Mina Cho", "mina.cho@northline.example", "Account Executive", "Sales", "Seattle", ["+12065550140"], "Available")
-  ];
 
   function card(id, displayName, mail, title, department, office, phones, availability) {
     return { id: id, displayName: displayName, mail: mail, userPrincipalName: mail, title: title, department: department, office: office, phones: phones || [], availability: availability || "" };
