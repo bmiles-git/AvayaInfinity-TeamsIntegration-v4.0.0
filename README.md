@@ -6,7 +6,7 @@ Custom element for the Avaya Infinity agent desktop. Agents search the Microsoft
 
 Infinity already has the Entra ID and Teams integrations. This element uses that same sign-in. It does not replace those integrations.
 
-Use of this software requires acceptance of the [End User License Agreement](EULA.md). Copyright © 2026 Bryan J. Miles. All rights reserved. Copying or redistribution requires prior written consent.
+Licensed under the [MIT License](LICENSE). Copyright (c) 2026 Bryan Miles. You may use, copy, modify, and distribute this software. Include the copyright notice and the license in copies.
 
 | Piece | Where it runs |
 |---|---|
@@ -82,7 +82,7 @@ In Infinity Administration:
 
 ## 3. First time an agent opens it
 
-1. Open **Teams Directory**. The license is not shown at startup. It is under Settings, then License.
+1. Open **Teams Directory**. The license is under Settings, then License.
 2. Allow popups for the Infinity site. Sign-in opens a Microsoft window.
 3. Click **Sign in** and use the same Entra account they already use for Teams in Infinity.
 4. Their department is loaded as the landing group when the directory returns one.
