@@ -6,7 +6,7 @@ Custom element for the Avaya Infinity agent desktop. Agents search the Microsoft
 
 Infinity already has the Entra ID and Teams integrations. This element uses that same sign-in. It does not replace those integrations.
 
-Licensed under the [MIT License](LICENSE). Copyright (c) 2026 Bryan Miles. You may use, copy, modify, and distribute this software. Include the copyright notice and the license in copies.
+Licensed under the [MIT License](LICENSE). You may use, copy, modify, and distribute this software. Include the copyright notice and the license in copies.
 
 | Piece | Where it runs |
 |---|---|
